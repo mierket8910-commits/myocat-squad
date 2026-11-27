@@ -1,0 +1,2670 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>묘캣 AI 스쿼드 지휘소 v3</title>
+
+  <!-- PWA -->
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#040812" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="묘캣 스쿼드" />
+  <link rel="icon" type="image/png" href="/web/icon-192.png" />
+  <link rel="apple-touch-icon" href="/web/icon-192.png" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans KR"', 'Inter', 'sans-serif'],
+          },
+          colors: {
+            navy: {
+              950: '#040812',
+              900: '#091124',
+              800: '#101d3b',
+              700: '#192b54',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #040812;
+      color: #f1f5f9;
+      font-family: 'Noto Sans KR', 'Inter', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+
+    /* eFootball Tactical Pitch */
+    .pitch-bg {
+      background:
+        radial-gradient(circle at 50% 42%, rgba(16, 185, 129, 0.16) 0%, rgba(4, 8, 18, 0.94) 72%),
+        repeating-linear-gradient(
+          0deg,
+          rgba(16, 185, 129, 0.045) 0px,
+          rgba(16, 185, 129, 0.045) 36px,
+          rgba(0, 240, 255, 0.015) 36px,
+          rgba(0, 240, 255, 0.015) 72px
+        );
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Card Tier Themes */
+    .ef-card {
+      position: relative;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+    .ef-card:hover {
+      transform: translateY(-3px) scale(1.02);
+    }
+    .ef-card:active {
+      transform: scale(0.98);
+    }
+
+    /* Epic Gold */
+    .tier-epic {
+      background: linear-gradient(155deg, rgba(78, 52, 12, 0.96) 0%, rgba(30, 20, 6, 0.98) 55%, rgba(12, 10, 6, 0.99) 100%);
+      border: 2px solid #fbbf24;
+      box-shadow: 0 0 22px rgba(251, 191, 36, 0.3), inset 0 1px 0 rgba(254, 243, 199, 0.35);
+    }
+    .tier-epic:hover { box-shadow: 0 0 30px rgba(251, 191, 36, 0.52); }
+
+    /* Show Time Purple */
+    .tier-showtime {
+      background: linear-gradient(155deg, rgba(59, 17, 92, 0.95) 0%, rgba(23, 11, 44, 0.98) 60%, rgba(10, 7, 22, 0.99) 100%);
+      border: 1.5px solid #c084fc;
+      box-shadow: 0 8px 20px rgba(168, 85, 247, 0.24), inset 0 1px 0 rgba(233, 213, 255, 0.22);
+    }
+    .tier-showtime:hover { box-shadow: 0 10px 26px rgba(192, 132, 252, 0.42); }
+
+    /* Big Time Cyan */
+    .tier-bigtime {
+      background: linear-gradient(155deg, rgba(10, 56, 74, 0.95) 0%, rgba(8, 25, 43, 0.98) 60%, rgba(5, 12, 24, 0.99) 100%);
+      border: 1.5px solid #22d3ee;
+      box-shadow: 0 8px 20px rgba(34, 211, 238, 0.22), inset 0 1px 0 rgba(165, 243, 252, 0.22);
+    }
+    .tier-bigtime:hover { box-shadow: 0 10px 26px rgba(34, 211, 238, 0.42); }
+
+    /* Highlight Blue */
+    .tier-highlight {
+      background: linear-gradient(155deg, rgba(16, 40, 92, 0.95) 0%, rgba(9, 18, 44, 0.98) 60%, rgba(6, 10, 24, 0.99) 100%);
+      border: 1.5px solid #60a5fa;
+      box-shadow: 0 8px 20px rgba(59, 130, 246, 0.22), inset 0 1px 0 rgba(191, 219, 254, 0.22);
+    }
+    .tier-highlight:hover { box-shadow: 0 10px 26px rgba(96, 165, 250, 0.42); }
+
+    /* Pending Owner Confirm Highlight */
+    .confirm-glow {
+      border: 1.5px solid rgba(244, 63, 94, 0.72);
+      box-shadow: 0 0 24px rgba(244, 63, 94, 0.2), inset 0 0 18px rgba(245, 158, 11, 0.08);
+    }
+
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.75); }
+      70% { transform: scale(1.06); box-shadow: 0 0 0 12px rgba(244, 63, 94, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
+    }
+    .recording-pulse { animation: pulse-ring 1.3s infinite; }
+
+    .line-clamp-2 {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .safe-bottom {
+      padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+    }
+
+    /* Toggle Switch */
+    .toggle-switch {
+      position: relative;
+      display: inline-flex;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .toggle-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .toggle-slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background-color: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 9999px;
+      transition: 0.2s;
+    }
+    .toggle-slider::before {
+      position: absolute;
+      content: "";
+      height: 18px;
+      width: 18px;
+      left: 2px;
+      top: 2px;
+      background-color: #cbd5e1;
+      border-radius: 9999px;
+      transition: 0.2s;
+    }
+    .toggle-switch input:checked + .toggle-slider {
+      background-color: #10b981;
+      border-color: #34d399;
+    }
+    .toggle-switch input:checked + .toggle-slider::before {
+      transform: translateX(20px);
+      background-color: #040812;
+    }
+    .toggle-switch.danger input:checked + .toggle-slider {
+      background-color: #f43f5e;
+      border-color: #fb7185;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #040812; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+  </style>
+</head>
+<body class="min-h-screen pb-28 selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- Hidden File Inputs -->
+  <input type="file" id="cardImageInput" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" />
+  <input type="file" id="mediaUploadInput" class="hidden" />
+
+  <!-- ==================== 1. TOP HEADER ==================== -->
+  <header class="sticky top-0 z-40 bg-navy-950/92 backdrop-blur-md border-b border-cyan-500/20 px-3 sm:px-4 py-2.5">
+    <div class="max-w-5xl mx-auto flex items-center justify-between gap-2">
+      <!-- Brand & Server Status -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 via-cyan-400 to-emerald-500 flex items-center justify-center shadow-lg shadow-cyan-500/20 shrink-0">
+          <i data-lucide="shield-check" class="w-5 h-5 text-navy-950 stroke-[2.5]"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <h1 class="text-sm sm:text-base font-black tracking-tight text-white truncate">묘캣 AI 스쿼드</h1>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-black bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 shrink-0">v3</span>
+          </div>
+          <button type="button" onclick="openServerModal()" id="headerEngineBtn"
+            class="inline-flex items-center gap-1.5 mt-0.5 text-[10px] sm:text-[11px] font-bold text-slate-400 hover:text-cyan-300 transition max-w-full">
+            <span id="headerStatusDot" class="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0"></span>
+            <span id="headerStatusText" class="truncate">백엔드 연결 확인 중...</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Right Controls -->
+      <div class="flex items-center gap-1.5 shrink-0">
+        <!-- Enable Notification Button -->
+        <button type="button" id="notifyBtn" onclick="handleNotificationButtonClick()" title="브라우저 알림 켜기"
+          class="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-navy-800/90 hover:bg-navy-700 border border-cyan-500/35 text-[11px] font-bold text-cyan-300 transition">
+          <i data-lucide="bell-ring" class="w-3.5 h-3.5 shrink-0"></i>
+          <span id="notifyBtnText" class="whitespace-nowrap">알림 켜기</span>
+        </button>
+
+        <!-- Sound Toggle -->
+        <button type="button" id="soundToggleBtn" onclick="toggleSound()" title="알림 효과음 켜기/끄기"
+          class="p-2 rounded-xl bg-navy-800/80 hover:bg-navy-700 border border-slate-700/80 text-slate-300 transition">
+          <i data-lucide="volume-2" class="w-4 h-4 text-cyan-400"></i>
+        </button>
+
+        <!-- Server / Token Info -->
+        <button type="button" onclick="openServerModal()" title="서버 연결 및 토큰 설정"
+          class="p-2 rounded-xl bg-navy-800/80 hover:bg-navy-700 border border-slate-700/80 text-slate-300 hover:text-cyan-300 transition">
+          <i data-lucide="server" class="w-4 h-4"></i>
+        </button>
+
+        <!-- Pending Owner Confirmations Red Badge -->
+        <button type="button" onclick="scrollToOwnerConfirms()" title="묘캣님 컨펌 필요 항목으로 이동"
+          class="relative p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/45 text-rose-300 transition">
+          <i data-lucide="bell" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+          <span id="headerPendingCount"
+            class="hidden absolute -top-1.5 -right-1.5 min-w-[20px] h-[20px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center shadow-md shadow-rose-600/50 ring-2 ring-navy-950">
+            0
+          </span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== CONNECTION / API KEY BANNERS ==================== -->
+  <div id="disconnectedBanner" class="hidden bg-rose-950/95 border-b border-rose-500/50 px-3 sm:px-4 py-3">
+    <div class="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+      <div class="flex items-start sm:items-center gap-2.5">
+        <span class="text-lg leading-none mt-0.5 sm:mt-0">🔌</span>
+        <div class="text-xs">
+          <div class="font-black text-rose-200 text-sm">백엔드 연결 안 됨</div>
+          <p id="disconnectedReason" class="text-rose-200/85 mt-0.5 leading-relaxed">
+            PC 백엔드 서버에 연결할 수 없습니다. <code class="px-1 py-0.5 rounded bg-black/40">backend/실행하기.bat</code> 실행 여부와 Wi-Fi 연결을 확인하세요.
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" onclick="retryConnection()"
+          class="px-3.5 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-black text-xs transition">
+          다시 연결
+        </button>
+        <button type="button" onclick="openTokenModal(false)"
+          class="px-3 py-2 rounded-xl bg-navy-900/90 hover:bg-navy-800 border border-rose-400/40 text-rose-200 font-bold text-xs transition">
+          토큰 입력
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="apiKeyMissingBanner" class="hidden bg-amber-950/90 border-b border-amber-500/45 px-3 sm:px-4 py-2.5">
+    <div class="max-w-5xl mx-auto flex items-center gap-2 text-xs text-amber-200">
+      <span>⚠️</span>
+      <span>백엔드에 AI API 키가 설정되지 않았습니다. PC의 <code class="px-1 py-0.5 rounded bg-black/40">backend/.env</code> 파일에 키를 넣고 서버를 재시작하세요.</span>
+    </div>
+  </div>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main class="max-w-5xl mx-auto px-3 sm:px-4 pt-4 space-y-5">
+
+    <!-- ==================== 2. TACTICAL SQUAD PITCH ==================== -->
+    <section class="pitch-bg rounded-2xl border border-emerald-500/25 p-3 sm:p-5 shadow-2xl">
+      <!-- SVG Tactical Pitch Lines -->
+      <svg class="absolute inset-0 w-full h-full pointer-events-none opacity-25" preserveAspectRatio="none" viewBox="0 0 400 540">
+        <rect x="12" y="12" width="376" height="516" fill="none" stroke="#10b981" stroke-width="1.5" rx="8" />
+        <line x1="12" y1="270" x2="388" y2="270" stroke="#10b981" stroke-width="1.5" />
+        <circle cx="200" cy="270" r="46" fill="none" stroke="#10b981" stroke-width="1.5" />
+        <circle cx="200" cy="270" r="3" fill="#10b981" />
+        <rect x="105" y="12" width="190" height="70" fill="none" stroke="#10b981" stroke-width="1.5" />
+        <rect x="105" y="458" width="190" height="70" fill="none" stroke="#10b981" stroke-width="1.5" />
+      </svg>
+
+      <!-- Pitch Top Bar -->
+      <div class="relative z-10 flex flex-wrap items-center justify-between gap-2 mb-3.5">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="px-2.5 py-1 rounded-lg bg-navy-900/90 border border-cyan-500/30 text-[11px] font-black text-cyan-300">
+            GAME PLAN · 3-3-1
+          </span>
+          <span id="teamPowerBadge" class="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/35 text-[11px] font-black text-amber-300">
+            팀 파워 -
+          </span>
+          <span id="runningJobsBadge" class="hidden px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-[11px] font-black text-cyan-200 items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-cyan-300 animate-ping"></span>
+            <span id="runningJobsText">실행 중 0건</span>
+          </span>
+        </div>
+        <span class="text-[11px] text-slate-400 font-medium">카드를 탭해 이미지·정보·프롬프트 수정</span>
+      </div>
+
+      <!-- Formation Rows -->
+      <div id="pitchContainer" class="relative z-10 space-y-3 sm:space-y-4">
+        <!-- Row 1: LWF (디잔이) | CF (편집이) | RWF (올림이) -->
+        <div id="row-attack" class="grid grid-cols-3 gap-2 sm:gap-4 max-w-2xl mx-auto items-stretch"></div>
+        <!-- Row 2: AMF (기획이) | CMF (총괄이) | DMF (검색이) -->
+        <div id="row-mid" class="grid grid-cols-3 gap-2 sm:gap-4 max-w-2xl mx-auto items-stretch"></div>
+        <!-- Row 3: CB (검수이) -->
+        <div id="row-def" class="flex flex-wrap justify-center gap-2 sm:gap-4 max-w-2xl mx-auto"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. PINNED OWNER CONFIRMATION SECTION ==================== -->
+    <section id="ownerConfirmSection" class="hidden scroll-mt-20">
+      <div class="bg-gradient-to-br from-rose-950/65 via-navy-900 to-amber-950/40 border-2 border-rose-500/70 rounded-2xl p-3.5 sm:p-5 shadow-2xl shadow-rose-950/50 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5">
+            <div class="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-400/60 flex items-center justify-center text-xl shrink-0 animate-pulse">
+              🚨
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 class="text-base sm:text-lg font-black text-white">묘캣님 컨펌 필요</h2>
+                <span id="pinnedPendingBadge" class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-xs font-black shadow">0건</span>
+              </div>
+              <p class="text-[11px] sm:text-xs text-rose-200/85">승인 시 총괄이가 다음 단계를 이어서 진행합니다. 반려 사유는 모든 비서에게 학습됩니다.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="ownerConfirmList" class="space-y-3"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. MAIN NAVIGATION TABS ==================== -->
+    <nav class="sticky top-[57px] z-30 bg-navy-950/92 backdrop-blur-md py-1.5 -mx-1 px-1">
+      <div class="grid grid-cols-3 gap-1.5 bg-navy-900 p-1.5 rounded-2xl border border-slate-800/90 shadow-lg">
+        <button type="button" id="mainTab-feed" onclick="switchMainTab('feed')"
+          class="py-2.5 px-2 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5">
+          <i data-lucide="activity" class="w-4 h-4 shrink-0"></i>
+          <span>실시간 피드</span>
+        </button>
+        <button type="button" id="mainTab-media" onclick="switchMainTab('media')"
+          class="py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5">
+          <i data-lucide="folder-open" class="w-4 h-4 shrink-0"></i>
+          <span>결과물 보관함</span>
+        </button>
+        <button type="button" id="mainTab-policy" onclick="switchMainTab('policy')"
+          class="py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4 shrink-0"></i>
+          <span>위임 규칙</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- ==================== PANEL A: ACTIVITY FEED ==================== -->
+    <section id="panel-feed" class="space-y-3.5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-300">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            5초마다 자동 갱신
+          </span>
+          <button type="button" onclick="pollNow(true)"
+            class="px-2.5 py-1 rounded-lg bg-navy-800 hover:bg-navy-700 border border-slate-700 text-[11px] font-bold text-cyan-300 flex items-center gap-1 transition">
+            <i data-lucide="refresh-cw" class="w-3 h-3"></i> 새로고침
+          </button>
+        </div>
+
+        <!-- Feed Filter Chips -->
+        <div class="flex items-center gap-1 overflow-x-auto pb-0.5">
+          <button type="button" id="feedChip-all" onclick="setFeedFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition">전체</button>
+          <button type="button" id="feedChip-pending" onclick="setFeedFilter('pending')" class="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition">컨펌 대기</button>
+          <button type="button" id="feedChip-auto" onclick="setFeedFilter('auto')" class="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition">총괄이 대신 승인</button>
+          <button type="button" id="feedChip-error" onclick="setFeedFilter('error')" class="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition">오류</button>
+        </div>
+      </div>
+
+      <div id="feedContainer" class="space-y-3"></div>
+    </section>
+
+    <!-- ==================== PANEL B: MEDIA LIBRARY (결과물 보관함) ==================== -->
+    <section id="panel-media" class="hidden space-y-4">
+      <div class="bg-navy-900/90 border border-slate-800 rounded-2xl p-4 space-y-3.5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-black text-white flex items-center gap-2">
+              <i data-lucide="film" class="w-5 h-5 text-cyan-400"></i>
+              결과물 보관함
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">영상·이미지·오디오·기획안(.md)을 바로 보고 폰에서 소스를 올릴 수 있습니다.</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <select id="uploadFolderSelect" aria-label="업로드 폴더 선택"
+              class="bg-navy-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-200 focus:outline-none focus:border-cyan-400">
+              <option value="sources">폴더: sources</option>
+              <option value="outputs">폴더: outputs</option>
+            </select>
+            <button type="button" id="mediaUploadBtn" onclick="triggerMediaUpload()"
+              class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-navy-950 font-black text-xs flex items-center gap-1.5 shadow-lg shadow-cyan-500/20 transition">
+              <i data-lucide="upload" class="w-4 h-4"></i>
+              <span>파일 올리기</span>
+            </button>
+            <button type="button" onclick="loadMediaLibrary(currentMediaFolder, true)"
+              class="p-2 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-700 text-cyan-300 transition" title="목록 새로고침">
+              <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Folder Tabs -->
+        <div id="mediaFolderTabs" class="flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+      </div>
+
+      <!-- Media Files Grid -->
+      <div id="mediaGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+    </section>
+
+    <!-- ==================== PANEL C: POLICY (위임 규칙) ==================== -->
+    <section id="panel-policy" class="hidden space-y-4">
+      <div class="bg-navy-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-5">
+        <div>
+          <h2 class="text-base font-black text-white flex items-center gap-2">
+            <i data-lucide="shield" class="w-5 h-5 text-amber-400"></i>
+            총괄이 위임 규칙 ("이건 총괄이가 알아서 해")
+          </h2>
+          <p class="text-xs text-slate-400 mt-1 leading-relaxed">
+            켜둔 카테고리는 검수이 통과 시 묘캣님 컨펌 없이 총괄이가 대신 승인하고 다음 단계로 넘깁니다.
+          </p>
+        </div>
+
+        <!-- AutoApprove Toggles -->
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-navy-950/90 border border-slate-800">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-white flex items-center gap-1.5">🔍 자료 조사 (research)</div>
+              <p class="text-xs text-slate-400 mt-0.5">검색이의 패치·트렌드·레퍼런스 조사 결과</p>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="pol-research" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-navy-950/90 border border-slate-800">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-white flex items-center gap-1.5">🎯 콘텐츠 기획안 (plan)</div>
+              <p class="text-xs text-slate-400 mt-0.5">기획이의 영상 기획·구성·대본 초안</p>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="pol-plan" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-navy-950/90 border border-slate-800">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-white flex items-center gap-1.5">🎨 디자인 · 썸네일 (design)</div>
+              <p class="text-xs text-slate-400 mt-0.5">디잔이의 썸네일 시안 및 그래픽 결과물</p>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="pol-design" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-navy-950/90 border border-slate-800">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-white flex items-center gap-1.5">🎬 영상 편집 (edit)</div>
+              <p class="text-xs text-slate-400 mt-0.5">편집이의 컷편집·자막·렌더링 결과물</p>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="pol-edit" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-rose-950/25 border border-rose-500/35">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-rose-200 flex items-center gap-1.5 flex-wrap">
+                🚀 채널 업로드 (upload)
+                <span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-black border border-rose-500/40">주의</span>
+              </div>
+              <p class="text-xs text-rose-200/75 mt-0.5">올림이의 최종 발행 단계 · 직접 확인을 권장합니다</p>
+            </div>
+            <label class="toggle-switch danger">
+              <input type="checkbox" id="pol-upload" onchange="handleUploadPolicyToggle(this)" />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Global Notes -->
+        <div class="space-y-1.5">
+          <label for="pol-notes" class="block text-xs font-black text-amber-300">
+            모든 비서 공통 지침 · 금지사항 (notes)
+          </label>
+          <p class="text-[11px] text-slate-400">여기에 적은 규칙은 7명 모든 비서의 프롬프트에 자동으로 포함됩니다.</p>
+          <textarea id="pol-notes" rows="4"
+            placeholder="예: 썸네일은 노란 글씨 금지. 업로드는 무조건 내가 본다."
+            class="w-full bg-navy-950 border border-slate-700 rounded-xl p-3 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 leading-relaxed"></textarea>
+        </div>
+
+        <button type="button" id="savePolicyBtn" onclick="savePolicy()"
+          class="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-navy-950 font-black text-sm shadow-lg shadow-emerald-500/20 transition">
+          위임 규칙 저장하기
+        </button>
+      </div>
+
+      <!-- Squad Skill Upgrade Card (POST /api/upgrade) -->
+      <div class="bg-gradient-to-br from-amber-950/35 via-navy-900 to-navy-900 border border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-1">
+            <h3 class="text-sm sm:text-base font-black text-amber-300 flex items-center gap-2">
+              <i data-lucide="sparkles" class="w-5 h-5 text-amber-400"></i>
+              스쿼드 능력 업그레이드
+            </h3>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              총괄이가 그동안의 승인·반려 기록을 분석해 비서들의 시스템 프롬프트 개선안을 제안합니다. 묘캣님이 승인하면 개선안이 적용되고 능력치(OVR +1)가 올라갑니다.
+            </p>
+          </div>
+          <button type="button" id="policyUpgradeBtn" onclick="requestSquadUpgrade(this)"
+            class="px-4 py-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-navy-950 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/20 shrink-0 transition">
+            <i data-lucide="trending-up" class="w-4 h-4"></i>
+            <span>능력 업그레이드</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== 5. FIXED BOTTOM VOICE & CHAT COMMAND BAR ==================== -->
+  <footer class="fixed bottom-0 inset-x-0 z-40 bg-navy-950/95 backdrop-blur-lg border-t border-cyan-500/25 px-2.5 sm:px-4 pt-2.5 safe-bottom">
+    <div class="max-w-5xl mx-auto flex items-center gap-1.5 sm:gap-2">
+      <!-- Voice Input (ko-KR) -->
+      <button type="button" id="voiceBtn" onclick="toggleVoiceInput()" title="음성으로 지시하기 (한국어)"
+        class="p-2.5 sm:p-3 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-700 text-cyan-400 transition shrink-0">
+        <i data-lucide="mic" class="w-5 h-5"></i>
+      </button>
+
+      <!-- Target Agent Select -->
+      <select id="targetAgentSelect" aria-label="지시할 비서 선택"
+        class="bg-navy-900 border border-slate-700 text-xs sm:text-sm font-bold text-amber-300 rounded-xl px-2 sm:px-2.5 py-2.5 sm:py-3 focus:outline-none focus:border-cyan-400 shrink-0 max-w-[116px] sm:max-w-[168px]">
+      </select>
+
+      <!-- Command Text Input -->
+      <input id="commandInput" type="text" placeholder="지시 내용을 말하거나 입력하세요..."
+        onkeydown="if(event.key==='Enter' && !event.isComposing) submitCommand()"
+        class="flex-1 min-w-0 bg-navy-900 border border-slate-700 rounded-xl px-3 sm:px-3.5 py-2.5 sm:py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+
+      <!-- Send Button -->
+      <button type="button" id="sendCmdBtn" onclick="submitCommand()"
+        class="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-navy-950 font-black text-sm flex items-center gap-1.5 shadow-lg shadow-cyan-500/20 transition shrink-0">
+        <i data-lucide="send" class="w-4 h-4"></i>
+        <span class="hidden sm:inline">지시</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- ==================== MODAL 1: AGENT DETAIL & EDIT ==================== -->
+  <div id="agentModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4" onclick="if(event.target===this) closeModal('agentModal')">
+    <div class="bg-navy-900 border border-cyan-500/40 rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto shadow-2xl">
+      <div class="sticky top-0 z-10 bg-navy-900/95 backdrop-blur px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="modalAgentPos" class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-xs font-black shrink-0">CMF</span>
+          <h3 id="modalAgentHeaderName" class="text-base sm:text-lg font-black text-white truncate">총괄이</h3>
+          <span id="modalAgentOvrBadge" class="text-xs font-black text-amber-400 shrink-0">OVR 90</span>
+        </div>
+        <button type="button" onclick="closeModal('agentModal')" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 text-xs">
+        <!-- Top Profile Row -->
+        <div class="flex items-start gap-4">
+          <div id="modalAgentAvatar" class="w-20 h-24 rounded-xl overflow-hidden border border-cyan-500/40 bg-navy-950 shrink-0 flex items-center justify-center"></div>
+          <div class="flex-1 min-w-0 space-y-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span id="modalAgentStatusPill" class="px-2 py-0.5 rounded-full text-[11px] font-bold border"></span>
+              <span id="modalAgentIdBadge" class="px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-800 text-slate-400 border border-slate-700"></span>
+            </div>
+            <p id="modalAgentTask" class="text-slate-200 font-medium bg-navy-950/80 border border-slate-800 rounded-lg p-2 break-words"></p>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" id="modalUploadImgBtn"
+                class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 font-bold flex items-center gap-1.5 transition">
+                <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+                <span>카드 이미지 업로드</span>
+              </button>
+              <button type="button" onclick="bumpEditOvr()"
+                class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold flex items-center gap-1 transition">
+                <i data-lucide="trending-up" class="w-3.5 h-3.5"></i> +1 OVR
+              </button>
+            </div>
+            <p class="text-[10px] text-slate-500">jpg/png/webp/gif · 최대 8MB (PC·폰·태블릿 자동 동기화)</p>
+          </div>
+        </div>
+
+        <!-- Captain-only Squad Upgrade Shortcut -->
+        <div id="chonggwalUpgradeBox" class="hidden bg-amber-950/30 border border-amber-500/40 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div>
+            <div class="font-black text-amber-300 flex items-center gap-1">✨ 총괄이 능력 업그레이드 분석</div>
+            <p class="text-[11px] text-slate-300 mt-0.5">과거 승인·반려 이력을 검토해 프롬프트 개선안(+1 OVR)을 컨펌 요청으로 올립니다.</p>
+          </div>
+          <button type="button" onclick="requestSquadUpgrade(this, true)"
+            class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-navy-950 font-black text-xs shrink-0 transition">
+            능력 업그레이드
+          </button>
+        </div>
+
+        <!-- Editable Fields -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label for="editAgentName" class="block font-bold text-slate-300 mb-1">비서 이름</label>
+            <input id="editAgentName" type="text" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-cyan-400" />
+          </div>
+          <div>
+            <label for="editAgentPos" class="block font-bold text-slate-300 mb-1">포지션</label>
+            <select id="editAgentPos" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-cyan-400">
+              <option value="LWF">LWF</option>
+              <option value="CF">CF</option>
+              <option value="RWF">RWF</option>
+              <option value="AMF">AMF</option>
+              <option value="CMF">CMF</option>
+              <option value="DMF">DMF</option>
+              <option value="CB">CB</option>
+              <option value="GK">GK</option>
+            </select>
+          </div>
+          <div>
+            <label for="editAgentOvr" class="block font-bold text-slate-300 mb-1">능력치 (OVR)</label>
+            <input id="editAgentOvr" type="number" min="1" max="105" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-amber-400" />
+          </div>
+        </div>
+
+        <div>
+          <label for="editAgentRole" class="block font-bold text-slate-300 mb-1">역할</label>
+          <input id="editAgentRole" type="text" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-cyan-400" />
+        </div>
+
+        <div>
+          <label for="editAgentPrompt" class="block font-bold text-amber-300 mb-1">시스템 프롬프트</label>
+          <textarea id="editAgentPrompt" rows="5" class="w-full bg-navy-950 border border-slate-700 rounded-xl p-3 text-slate-200 focus:outline-none focus:border-amber-400 leading-relaxed"></textarea>
+        </div>
+
+        <button type="button" id="saveAgentBtn" onclick="saveAgentEdits()"
+          class="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-navy-950 font-black text-sm transition">
+          변경 사항 저장
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: FULLSCREEN IMAGE LIGHTBOX ==================== -->
+  <div id="lightboxModal" class="fixed inset-0 z-50 hidden flex-col items-center justify-center bg-black/92 backdrop-blur-md p-3 sm:p-6" onclick="if(event.target===this) closeModal('lightboxModal')">
+    <div class="w-full max-w-4xl flex items-center justify-between gap-2 mb-3">
+      <div id="lightboxTitle" class="text-xs sm:text-sm font-bold text-slate-200 truncate">이미지 미리보기</div>
+      <div class="flex items-center gap-2 shrink-0">
+        <a id="lightboxDownload" href="#" target="_blank" rel="noopener"
+          class="px-3 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-700 border border-slate-600 text-xs font-bold text-cyan-300">원본 열기</a>
+        <button type="button" onclick="closeModal('lightboxModal')"
+          class="p-2 rounded-lg bg-navy-800 hover:bg-navy-700 text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+    </div>
+    <img id="lightboxImg" src="" alt="" class="max-w-full max-h-[82vh] rounded-xl object-contain border border-slate-700 shadow-2xl" />
+  </div>
+
+  <!-- ==================== MODAL 3: DOCUMENT (.md) READER ==================== -->
+  <div id="docModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4" onclick="if(event.target===this) closeModal('docModal')">
+    <div class="bg-navy-900 border border-cyan-500/40 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="file-text" class="w-5 h-5 text-cyan-400 shrink-0"></i>
+          <h3 id="docModalTitle" class="text-sm sm:text-base font-black text-white truncate">문서 보기</h3>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" onclick="copyCurrentDocText()"
+            class="px-2.5 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-700 border border-slate-700 text-[11px] font-bold text-cyan-300">복사</button>
+          <a id="docModalDownload" href="#" target="_blank" rel="noopener"
+            class="px-2.5 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-700 border border-slate-700 text-[11px] font-bold text-slate-300">원본</a>
+          <button type="button" onclick="closeModal('docModal')" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+      <div id="docModalBody" class="p-5 overflow-y-auto text-xs sm:text-sm text-slate-200 leading-relaxed space-y-2"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: AUTH TOKEN INPUT (ON 401) ==================== -->
+  <div id="tokenModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-sm p-4">
+    <div class="bg-navy-900 border border-amber-500/50 rounded-2xl w-full max-w-md shadow-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-black text-white flex items-center gap-2">
+          <i data-lucide="key-round" class="w-5 h-5 text-amber-400"></i>
+          접근 토큰 입력
+        </h3>
+        <button type="button" id="tokenModalCloseBtn" onclick="closeModal('tokenModal')" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p id="tokenModalDesc" class="text-xs text-slate-300 leading-relaxed">
+        서버에 접근 토큰(<code class="px-1 py-0.5 rounded bg-navy-950 text-amber-300">SQUAD_TOKEN</code>)이 설정되어 있습니다. 토큰을 입력하거나 PC에서 받은 <code class="px-1 py-0.5 rounded bg-navy-950 text-cyan-300">?token=...</code> 주소로 접속하세요.
+      </p>
+      <div class="space-y-2">
+        <label for="tokenInput" class="block text-xs font-bold text-slate-300">토큰</label>
+        <input id="tokenInput" type="password" placeholder="SQUAD_TOKEN 값을 입력하세요"
+          onkeydown="if(event.key==='Enter') submitAuthToken()"
+          class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400" />
+      </div>
+      <div class="flex gap-2">
+        <button type="button" onclick="submitAuthToken()"
+          class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-cyan-400 text-navy-950 font-black text-sm transition">
+          저장 및 연결
+        </button>
+        <button type="button" onclick="clearAuthToken()"
+          class="px-3.5 py-2.5 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-700 text-slate-300 font-bold text-xs transition">
+          초기화
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 5: SERVER INFO & LAN URLS ==================== -->
+  <div id="serverModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4" onclick="if(event.target===this) closeModal('serverModal')">
+    <div class="bg-navy-900 border border-cyan-500/40 rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <h3 class="text-base font-black text-white flex items-center gap-2">
+          <i data-lucide="server" class="w-5 h-5 text-cyan-400"></i>
+          백엔드 연결 상태
+        </h3>
+        <button type="button" onclick="closeModal('serverModal')" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="serverModalBody" class="p-5 space-y-4 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 6: UPLOAD AUTO-APPROVE WARNING ==================== -->
+  <div id="uploadWarnModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-sm p-4">
+    <div class="bg-navy-900 border-2 border-rose-500/70 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center gap-2.5">
+        <div class="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center text-xl shrink-0">⚠️</div>
+        <div>
+          <h3 class="text-base font-black text-rose-200">업로드 자동 승인 경고</h3>
+          <p class="text-[11px] text-rose-300/80">한 번 더 확인해 주세요</p>
+        </div>
+      </div>
+      <p class="text-xs text-slate-200 leading-relaxed bg-navy-950 border border-slate-800 rounded-xl p-3.5">
+        <strong>업로드(upload)</strong> 자동 승인을 켜면, 검수이를 통과한 콘텐츠가 묘캣님의 최종 확인 없이 총괄이 판단으로 바로 업로드 단계로 넘어갑니다.<br /><br />
+        정말 이 옵션을 켜시겠습니까?
+      </p>
+      <div class="grid grid-cols-2 gap-2.5">
+        <button type="button" onclick="cancelUploadAutoApprove()"
+          class="py-2.5 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-600 text-slate-200 font-bold text-xs transition">
+          취소 (꺼두기)
+        </button>
+        <button type="button" onclick="confirmUploadAutoApprove()"
+          class="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs transition">
+          이해함 · 켜기
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TOAST CONTAINER ==================== -->
+  <div id="toastContainer" class="fixed top-16 right-3 sm:right-4 z-50 space-y-2 max-w-xs w-full pointer-events-none"></div>
+
+  <!-- ==================== JAVASCRIPT ==================== -->
+  <script>
+    // =========================================================================
+    // 1. CONSTANTS, AGENT VISUAL METADATA & STATE
+    // =========================================================================
+    const TOKEN_KEY = 'myocat_squad_token';
+    const SOUND_KEY = 'myocat_squad_sound';
+    const UPLOAD_WARNED_KEY = 'myocat_squad_upload_warned';
+    const POLL_INTERVAL_MS = 5000;
+
+    // 7 fixed agents from API_규격_v3.md
+    const AGENT_META = {
+      dijan:     { defaultName: '디잔이', defaultPos: 'LWF', tier: 'bigtime',   emoji: '🎨', order: 1 },
+      pyeonjip:  { defaultName: '편집이', defaultPos: 'CF',  tier: 'bigtime',   emoji: '🎬', order: 2 },
+      ollim:     { defaultName: '올림이', defaultPos: 'RWF', tier: 'showtime',  emoji: '🚀', order: 3 },
+      gihwek:    { defaultName: '기획이', defaultPos: 'AMF', tier: 'showtime',  emoji: '🎯', order: 4 },
+      chonggwal: { defaultName: '총괄이', defaultPos: 'CMF', tier: 'epic',      emoji: '👑', order: 5, isCaptain: true },
+      geomsaek:  { defaultName: '검색이', defaultPos: 'DMF', tier: 'highlight', emoji: '🔍', order: 6 },
+      geomsu:    { defaultName: '검수이', defaultPos: 'CB',  tier: 'highlight', emoji: '✅', order: 7 }
+    };
+
+    const KIND_LABELS = {
+      command:  { label: '지시',      cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+      dispatch: { label: '업무 배정', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' },
+      research: { label: '자료 조사', cls: 'bg-blue-500/20 text-blue-300 border-blue-500/40' },
+      plan:     { label: '기획',      cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
+      design:   { label: '디자인',    cls: 'bg-pink-500/20 text-pink-300 border-pink-500/40' },
+      edit:     { label: '편집',      cls: 'bg-teal-500/20 text-teal-300 border-teal-500/40' },
+      review:   { label: '검수',      cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' },
+      upload:   { label: '업로드',    cls: 'bg-orange-500/20 text-orange-300 border-orange-500/40' },
+      report:   { label: '보고',      cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
+      status:   { label: '상태',      cls: 'bg-slate-700/70 text-slate-300 border-slate-600' },
+      error:    { label: '오류',      cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' }
+    };
+
+    const FOLDER_LABELS = {
+      outputs: '결과물 (outputs)',
+      sources: '원본 소스 (sources)'
+    };
+
+    let authToken = '';
+    let soundEnabled = true;
+    let healthInfo = null;
+    let isConnected = false;
+
+    let agents = [];
+    let feedMap = new Map(); // id -> feed item
+    let lastSeq = null;
+    let prevPendingOwner = null;
+    let currentPendingOwner = 0;
+
+    let currentMainTab = 'feed';
+    let currentFeedFilter = 'all';
+    let currentMediaFolder = 'outputs';
+    let mediaFolders = ['outputs', 'sources'];
+    let mediaFiles = [];
+
+    let policyData = {
+      autoApprove: { research: true, plan: false, design: false, edit: false, upload: false },
+      notes: ''
+    };
+
+    let activeAgentId = null;
+    let uploadTargetAgentId = null;
+    let currentDocRawText = '';
+    let draftFeedback = {}; // feedId -> typed feedback
+    let expandedFeedIds = new Set();
+    let pollTimer = null;
+    let pollInFlight = false;
+    let swRegistration = null;
+
+    // =========================================================================
+    // 2. SECURITY HELPERS (ESCAPE & SAFE URL)
+    // =========================================================================
+    function escapeHtml(text) {
+      return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function safeUrl(rawUrl) {
+      const s = String(rawUrl ?? '').trim();
+      if (!s) return '';
+      if (s.startsWith('/') || s.startsWith('http://') || s.startsWith('https://')) {
+        return s;
+      }
+      return '';
+    }
+
+    function withToken(rawUrl) {
+      const u = safeUrl(rawUrl);
+      if (!u) return '';
+      if (!authToken) return u;
+      if (/[?&]token=/.test(u)) return u;
+      return u + (u.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(authToken);
+    }
+
+    function formatFileSize(bytes) {
+      const n = Number(bytes);
+      if (!Number.isFinite(n) || n < 0) return '';
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+      return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    }
+
+    function formatTime(isoOrStr) {
+      if (!isoOrStr) return '';
+      const d = new Date(isoOrStr);
+      if (Number.isNaN(d.getTime())) return String(isoOrStr);
+      const now = new Date();
+      const sameDay = d.getFullYear() === now.getFullYear()
+        && d.getMonth() === now.getMonth()
+        && d.getDate() === now.getDate();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      if (sameDay) return `${hh}:${mm}`;
+      return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+    }
+
+    // Safe Markdown-lite renderer: ALWAYS escapes HTML first!
+    function renderSafeMarkdown(rawText) {
+      const escaped = escapeHtml(rawText);
+      const lines = escaped.split(/\r?\n/);
+      const out = [];
+      let inCodeBlock = false;
+      let codeBuf = [];
+
+      const inlineFmt = (line) => line
+        .replace(/\*\*(.+?)\*\*/g, '<strong class="text-white font-bold">$1</strong>')
+        .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-navy-950 text-cyan-300 font-mono text-[11px]">$1</code>');
+
+      for (const line of lines) {
+        if (line.trim().startsWith('```')) {
+          if (inCodeBlock) {
+            out.push(`<pre class="bg-navy-950 border border-slate-800 rounded-xl p-3 overflow-x-auto text-[11px] font-mono text-emerald-300">${codeBuf.join('\n')}</pre>`);
+            codeBuf = [];
+            inCodeBlock = false;
+          } else {
+            inCodeBlock = true;
+          }
+          continue;
+        }
+        if (inCodeBlock) {
+          codeBuf.push(line);
+          continue;
+        }
+        if (/^###\s+/.test(line)) {
+          out.push(`<h4 class="text-sm font-black text-cyan-300 pt-2">${inlineFmt(line.replace(/^###\s+/, ''))}</h4>`);
+        } else if (/^##\s+/.test(line)) {
+          out.push(`<h3 class="text-base font-black text-amber-300 pt-2.5 border-b border-slate-800 pb-1">${inlineFmt(line.replace(/^##\s+/, ''))}</h3>`);
+        } else if (/^#\s+/.test(line)) {
+          out.push(`<h2 class="text-lg font-black text-white pt-1">${inlineFmt(line.replace(/^#\s+/, ''))}</h2>`);
+        } else if (/^---+$/.test(line.trim())) {
+          out.push('<hr class="border-slate-800 my-2" />');
+        } else if (/^[-*]\s+/.test(line.trim())) {
+          out.push(`<div class="pl-3 flex gap-1.5"><span class="text-cyan-400">•</span><span>${inlineFmt(line.trim().replace(/^[-*]\s+/, ''))}</span></div>`);
+        } else if (!line.trim()) {
+          out.push('<div class="h-1.5"></div>');
+        } else {
+          out.push(`<p class="whitespace-pre-wrap break-words">${inlineFmt(line)}</p>`);
+        }
+      }
+      if (inCodeBlock && codeBuf.length) {
+        out.push(`<pre class="bg-navy-950 border border-slate-800 rounded-xl p-3 overflow-x-auto text-[11px] font-mono text-emerald-300">${codeBuf.join('\n')}</pre>`);
+      }
+      return out.join('');
+    }
+
+    // =========================================================================
+    // 3. AUTH & API CLIENT
+    // =========================================================================
+    class AuthError extends Error {
+      constructor(msg) { super(msg || '인증 토큰이 필요합니다.'); this.name = 'AuthError'; }
+    }
+
+    function initAuthAndCleanup() {
+      // Remove legacy v2 localStorage state that previously stored browser API keys
+      try { localStorage.removeItem('myocat_squad_v2_state'); } catch {}
+
+      try {
+        soundEnabled = localStorage.getItem(SOUND_KEY) !== 'false';
+      } catch {
+        soundEnabled = true;
+      }
+
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const urlToken = params.get('token');
+        if (urlToken && urlToken.trim()) {
+          authToken = urlToken.trim();
+          localStorage.setItem(TOKEN_KEY, authToken);
+          params.delete('token');
+          const qs = params.toString();
+          const cleanUrl = window.location.pathname + (qs ? '?' + qs : '') + window.location.hash;
+          window.history.replaceState(null, '', cleanUrl);
+        } else {
+          authToken = (localStorage.getItem(TOKEN_KEY) || '').trim();
+        }
+      } catch {
+        authToken = '';
+      }
+    }
+
+    async function apiFetch(path, options = {}) {
+      const headers = new Headers(options.headers || {});
+      if (authToken) {
+        headers.set('Authorization', `Bearer ${authToken}`);
+      }
+      if (options.json !== undefined) {
+        headers.set('Content-Type', 'application/json');
+      }
+
+      const fetchOpts = {
+        method: options.method || 'GET',
+        headers,
+        body: options.json !== undefined ? JSON.stringify(options.json) : options.body,
+        cache: 'no-store'
+      };
+
+      const res = await fetch(path, fetchOpts);
+      if (res.status === 401) {
+        openTokenModal(true);
+        throw new AuthError('토큰이 없거나 올바르지 않습니다.');
+      }
+
+      if (options.rawText) {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.text();
+      }
+
+      let data = null;
+      const text = await res.text();
+      try { data = text ? JSON.parse(text) : {}; } catch {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return { ok: true, text };
+      }
+
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || data.detail || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function setConnectionUI(connected, reasonText = '') {
+      isConnected = connected;
+      const dot = document.getElementById('headerStatusDot');
+      const label = document.getElementById('headerStatusText');
+      const discBanner = document.getElementById('disconnectedBanner');
+      const keyBanner = document.getElementById('apiKeyMissingBanner');
+      const jobsBadge = document.getElementById('runningJobsBadge');
+      const jobsText = document.getElementById('runningJobsText');
+
+      if (!connected) {
+        dot.className = 'w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0';
+        label.className = 'truncate text-rose-400';
+        label.textContent = '백엔드 연결 안 됨';
+        discBanner.classList.remove('hidden');
+        if (reasonText) {
+          document.getElementById('disconnectedReason').textContent = reasonText;
+        }
+        keyBanner.classList.add('hidden');
+        jobsBadge.classList.add('hidden');
+        jobsBadge.classList.remove('inline-flex');
+        return;
+      }
+
+      discBanner.classList.add('hidden');
+      const provider = healthInfo?.provider || 'backend';
+      const model = healthInfo?.model || '';
+      const running = Number(healthInfo?.runningJobs || 0);
+      dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0';
+      label.className = 'truncate text-emerald-300';
+      label.textContent = model
+        ? `${provider} · ${model}${running > 0 ? ` · 작업 ${running}건` : ''}`
+        : `${provider} 연결됨`;
+
+      if (running > 0) {
+        jobsText.textContent = `실행 중 ${running}건`;
+        jobsBadge.classList.remove('hidden');
+        jobsBadge.classList.add('inline-flex');
+      } else {
+        jobsBadge.classList.add('hidden');
+        jobsBadge.classList.remove('inline-flex');
+      }
+
+      if (healthInfo && healthInfo.apiKeyLoaded === false) {
+        keyBanner.classList.remove('hidden');
+      } else {
+        keyBanner.classList.add('hidden');
+      }
+    }
+
+    async function checkHealth() {
+      if (!window.location.protocol.startsWith('http')) {
+        setConnectionUI(false, '파일을 직접 여셨습니다. PC에서 backend/실행하기.bat을 실행한 뒤 http://localhost:8000 주소로 접속하세요.');
+        return false;
+      }
+      try {
+        const info = await apiFetch('/api/health');
+        healthInfo = info;
+        setConnectionUI(true);
+        return true;
+      } catch (err) {
+        if (err instanceof AuthError) return false;
+        setConnectionUI(false, 'PC 백엔드 서버에 연결할 수 없습니다. backend/실행하기.bat 실행 여부와 같은 Wi-Fi인지 확인하세요.');
+        return false;
+      }
+    }
+
+    async function retryConnection() {
+      showToast('백엔드 연결을 다시 확인합니다...', 'info');
+      const ok = await checkHealth();
+      if (ok) {
+        showToast('백엔드에 연결되었습니다!', 'success');
+        await initialDataLoad();
+      } else {
+        showToast('아직 백엔드에 연결되지 않았습니다.', 'error');
+      }
+    }
+
+    function openTokenModal(from401 = false) {
+      const modal = document.getElementById('tokenModal');
+      if (!modal.classList.contains('hidden')) return; // 이미 열려 있으면 입력 중인 값 유지
+      document.getElementById('tokenInput').value = authToken || '';
+      document.getElementById('tokenModalDesc').innerHTML = from401
+        ? '접근 토큰이 필요하거나 올바르지 않습니다. <code class="px-1 py-0.5 rounded bg-navy-950 text-amber-300">backend/.env</code>의 <code class="px-1 py-0.5 rounded bg-navy-950 text-amber-300">SQUAD_TOKEN</code> 값을 입력하세요.'
+        : '서버에 설정된 접근 토큰(<code class="px-1 py-0.5 rounded bg-navy-950 text-amber-300">SQUAD_TOKEN</code>)을 저장합니다. 비워두면 토큰 없이 호출합니다.';
+      openModal('tokenModal');
+      setTimeout(() => document.getElementById('tokenInput').focus(), 60);
+    }
+
+    async function submitAuthToken() {
+      const val = document.getElementById('tokenInput').value.trim();
+      authToken = val;
+      try {
+        if (val) localStorage.setItem(TOKEN_KEY, val);
+        else localStorage.removeItem(TOKEN_KEY);
+      } catch {}
+      closeModal('tokenModal');
+      lastSeq = null;
+      feedMap.clear();
+      prevPendingOwner = null;
+      const ok = await checkHealth();
+      if (ok) {
+        showToast('인증 완료! 스쿼드 데이터를 불러옵니다.', 'success');
+        await initialDataLoad();
+      }
+    }
+
+    function clearAuthToken() {
+      authToken = '';
+      document.getElementById('tokenInput').value = '';
+      try { localStorage.removeItem(TOKEN_KEY); } catch {}
+      showToast('저장된 토큰을 초기화했습니다.', 'info');
+    }
+
+    function openServerModal() {
+      const body = document.getElementById('serverModalBody');
+      if (!healthInfo) {
+        body.innerHTML = `
+          <div class="bg-rose-950/40 border border-rose-500/40 rounded-xl p-4 text-rose-200 space-y-2">
+            <div class="font-black text-sm">백엔드 미연결</div>
+            <p>현재 백엔드 서버 응답이 없습니다. PC에서 서버를 실행한 뒤 다시 연결하세요.</p>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" onclick="closeModal('serverModal'); retryConnection()" class="flex-1 py-2.5 rounded-xl bg-cyan-500 text-navy-950 font-black">다시 연결</button>
+            <button type="button" onclick="closeModal('serverModal'); openTokenModal(false)" class="px-4 py-2.5 rounded-xl bg-navy-800 border border-slate-700 text-amber-300 font-bold">토큰 설정</button>
+          </div>
+        `;
+      } else {
+        const lanUrls = Array.isArray(healthInfo.lanUrls) ? healthInfo.lanUrls : [];
+        const lanHtml = lanUrls.length
+          ? lanUrls.map((u, idx) => {
+              const clean = safeUrl(u);
+              const withTok = clean && authToken ? `${clean}${clean.includes('?') ? '&' : '?'}token=${encodeURIComponent(authToken)}` : clean;
+              return `
+                <div class="flex items-center justify-between gap-2 bg-navy-950 border border-slate-800 rounded-xl p-2.5">
+                  <span class="font-mono text-[11px] text-cyan-300 truncate">${escapeHtml(clean || u)}</span>
+                  <button type="button" data-copy-url="${escapeHtml(withTok || u)}"
+                    class="copy-lan-btn px-2.5 py-1 rounded-lg bg-navy-800 hover:bg-navy-700 text-cyan-300 font-bold shrink-0">
+                    ${authToken ? '토큰포함 복사' : '주소 복사'}
+                  </button>
+                </div>`;
+            }).join('')
+          : '<div class="text-slate-500">표시할 LAN 주소가 없습니다.</div>';
+
+        body.innerHTML = `
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="bg-navy-950 border border-slate-800 rounded-xl p-3">
+              <div class="text-slate-400">AI 엔진</div>
+              <div class="font-black text-white mt-0.5">${escapeHtml(healthInfo.provider || '-')}</div>
+              <div class="text-[11px] text-cyan-300 truncate mt-0.5">${escapeHtml(healthInfo.model || '-')}</div>
+            </div>
+            <div class="bg-navy-950 border border-slate-800 rounded-xl p-3">
+              <div class="text-slate-400">상태 / 버전</div>
+              <div class="font-black ${healthInfo.apiKeyLoaded ? 'text-emerald-400' : 'text-amber-300'} mt-0.5">
+                ${healthInfo.apiKeyLoaded ? 'API 키 정상' : 'API 키 없음'}
+              </div>
+              <div class="text-[11px] text-slate-400 mt-0.5">
+                API v${escapeHtml(healthInfo.version || '3')} · 푸시: ${escapeHtml(healthInfo.notify || 'none')}
+              </div>
+            </div>
+            <div class="bg-navy-950 border border-slate-800 rounded-xl p-3">
+              <div class="text-slate-400">이미지 생성</div>
+              <div class="font-black ${healthInfo.imageGeneration ? 'text-cyan-300' : 'text-slate-400'} mt-0.5">
+                ${healthInfo.imageGeneration ? '활성화됨' : '비활성'}
+              </div>
+            </div>
+            <div class="bg-navy-950 border border-slate-800 rounded-xl p-3">
+              <div class="text-slate-400">실행 중 작업</div>
+              <div class="font-black ${Number(healthInfo.runningJobs || 0) > 0 ? 'text-cyan-300' : 'text-slate-300'} mt-0.5">
+                ${escapeHtml(Number(healthInfo.runningJobs || 0))}건
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="font-bold text-slate-300">폰 · 태블릿 접속 주소 (같은 Wi-Fi)</div>
+            <div class="space-y-1.5">${lanHtml}</div>
+          </div>
+
+          <div class="flex items-center justify-between bg-navy-950 border border-slate-800 rounded-xl p-3">
+            <div>
+              <div class="font-bold text-white">접근 토큰 (${healthInfo.authRequired ? '필수' : '선택'})</div>
+              <div class="text-[11px] text-slate-400">${authToken ? '브라우저에 토큰 저장됨' : '저장된 토큰 없음'}</div>
+            </div>
+            <button type="button" onclick="closeModal('serverModal'); openTokenModal(false)"
+              class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold">
+              토큰 변경
+            </button>
+          </div>
+        `;
+      }
+      openModal('serverModal');
+    }
+
+    // =========================================================================
+    // 4. SOUND & NOTIFICATIONS
+    // =========================================================================
+    function playBeep(type = 'notify') {
+      if (!soundEnabled) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.type = type === 'success' ? 'sine' : 'triangle';
+        osc.frequency.setValueAtTime(type === 'success' ? 880 : 660, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(type === 'success' ? 1174 : 520, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.21);
+      } catch {}
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      try { localStorage.setItem(SOUND_KEY, String(soundEnabled)); } catch {}
+      updateSoundUI();
+      showToast(soundEnabled ? '알림 효과음이 켜졌습니다.' : '알림 효과음이 꺼졌습니다.', 'info');
+      if (soundEnabled) playBeep('success');
+    }
+
+    function updateSoundUI() {
+      const btn = document.getElementById('soundToggleBtn');
+      btn.innerHTML = soundEnabled
+        ? '<i data-lucide="volume-2" class="w-4 h-4 text-cyan-400"></i>'
+        : '<i data-lucide="volume-x" class="w-4 h-4 text-slate-500"></i>';
+      lucide.createIcons();
+    }
+
+    function updateNotificationButtonUI() {
+      const btn = document.getElementById('notifyBtn');
+      const txt = document.getElementById('notifyBtnText');
+      if (!('Notification' in window)) {
+        txt.textContent = '알림 미지원';
+        btn.className = 'flex items-center gap-1 px-2.5 py-2 rounded-xl bg-navy-800/60 border border-slate-700 text-[11px] font-bold text-slate-500 transition';
+        return;
+      }
+      if (Notification.permission === 'granted') {
+        txt.textContent = '알림 켜짐';
+        btn.className = 'flex items-center gap-1 px-2.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/45 text-[11px] font-bold text-emerald-300 transition';
+      } else if (Notification.permission === 'denied') {
+        txt.textContent = '알림 차단됨';
+        btn.className = 'flex items-center gap-1 px-2.5 py-2 rounded-xl bg-rose-500/10 border border-rose-500/35 text-[11px] font-bold text-rose-300 transition';
+      } else {
+        txt.textContent = '알림 켜기';
+        btn.className = 'flex items-center gap-1 px-2.5 py-2 rounded-xl bg-navy-800/90 hover:bg-navy-700 border border-cyan-500/35 text-[11px] font-bold text-cyan-300 transition';
+      }
+    }
+
+    async function handleNotificationButtonClick() {
+      if (!('Notification' in window)) {
+        showToast('이 브라우저는 알림 API를 지원하지 않습니다. 홈 화면에 추가해 사용해보세요.', 'warning');
+        return;
+      }
+      if (Notification.permission === 'granted') {
+        showToast('브라우저 알림이 켜져 있습니다. 새 컨펌 요청 시 알려드립니다.', 'success');
+        playBeep('success');
+        return;
+      }
+      if (Notification.permission === 'denied') {
+        showToast('브라우저 설정에서 알림 권한이 차단되어 있습니다. 사이트 설정에서 허용해주세요.', 'warning');
+        return;
+      }
+      try {
+        const perm = await Notification.requestPermission();
+        updateNotificationButtonUI();
+        if (perm === 'granted') {
+          showToast('알림이 켜졌습니다! 묘캣님 컨펌 요청이 오면 바로 알려드립니다.', 'success');
+          playBeep('success');
+        } else {
+          showToast('알림 권한이 허용되지 않았습니다.', 'info');
+        }
+      } catch {
+        showToast('알림 권한 요청 중 오류가 발생했습니다.', 'error');
+      }
+    }
+
+    function fireOwnerConfirmAlert(count, latestTitle) {
+      playBeep('notify');
+      try {
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      } catch {}
+
+      const bodyText = latestTitle
+        ? `${latestTitle} (총 ${count}건 대기 중)`
+        : `묘캣님 확인이 필요한 항목이 ${count}건 있습니다.`;
+
+      showToast(`🚨 새 컨펌 요청 도착! (${count}건 대기)`, 'warning');
+
+      if ('Notification' in window && Notification.permission === 'granted') {
+        const opts = {
+          body: bodyText,
+          icon: '/web/icon-192.png',
+          badge: '/web/icon-192.png',
+          tag: 'myocat-owner-confirm',
+          renotify: true
+        };
+        try {
+          if (swRegistration && swRegistration.showNotification) {
+            swRegistration.showNotification('🚨 묘캣님 컨펌 필요', opts);
+          } else {
+            const n = new Notification('🚨 묘캣님 컨펌 필요', opts);
+            n.onclick = () => { window.focus(); scrollToOwnerConfirms(); n.close(); };
+          }
+        } catch {}
+      }
+    }
+
+    function registerServiceWorker() {
+      if (!('serviceWorker' in navigator) || !window.location.protocol.startsWith('http')) return;
+      navigator.serviceWorker.register('/sw.js').then((reg) => {
+        swRegistration = reg;
+      }).catch(() => {});
+
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'FOCUS_PENDING_CONFIRM') {
+          scrollToOwnerConfirms();
+        }
+      });
+    }
+
+    // =========================================================================
+    // 5. AGENTS & TACTICAL SQUAD PITCH (GET /api/agents, PUT, IMAGE UPLOAD)
+    // =========================================================================
+    function getAgentMeta(id) {
+      return AGENT_META[id] || { defaultName: id || '비서', defaultPos: 'SUB', tier: 'highlight', emoji: '🤖', order: 99 };
+    }
+
+    function getAgentDisplay(id) {
+      if (id === 'owner') return { name: '묘캣님', emoji: '🐱', isOwner: true };
+      const found = agents.find(a => a.id === id);
+      const meta = getAgentMeta(id);
+      return {
+        name: found ? found.name : meta.defaultName,
+        emoji: meta.emoji,
+        isOwner: false
+      };
+    }
+
+    function getAgentStatusBadge(status) {
+      switch (status) {
+        case 'working':
+          return { text: '작업 중', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50', dot: 'bg-cyan-400 animate-ping' };
+        case 'waiting':
+          return { text: '컨펌 대기', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/60', dot: 'bg-amber-400 animate-ping' };
+        default:
+          return { text: '대기', cls: 'bg-slate-700/60 text-slate-300 border-slate-600/60', dot: '' };
+      }
+    }
+
+    function getTierClass(tier) {
+      if (tier === 'epic') return 'tier-epic';
+      if (tier === 'showtime') return 'tier-showtime';
+      if (tier === 'bigtime') return 'tier-bigtime';
+      return 'tier-highlight';
+    }
+
+    function handleCardImgError(imgEl) {
+      const agentId = imgEl.getAttribute('data-fallback-agent') || '';
+      const meta = getAgentMeta(agentId);
+      const wrap = imgEl.parentElement;
+      if (!wrap) return;
+      imgEl.remove();
+      const fallback = document.createElement('div');
+      fallback.className = 'w-full h-full flex flex-col items-center justify-center bg-navy-950/75';
+      fallback.innerHTML = `<span class="text-2xl sm:text-3xl select-none">${escapeHtml(meta.emoji)}</span>`;
+      wrap.prepend(fallback);
+    }
+
+    function createAgentCardHTML(agent) {
+      const meta = getAgentMeta(agent.id);
+      const tierCls = getTierClass(meta.tier);
+      const st = getAgentStatusBadge(agent.status);
+      const ovrColor = meta.tier === 'epic' ? 'text-amber-300' : meta.tier === 'showtime' ? 'text-purple-300' : 'text-cyan-300';
+      const pos = agent.position || meta.defaultPos;
+      const ovr = Number(agent.ovr ?? 90);
+      const imgUrl = agent.imageUrl ? withToken(agent.imageUrl) : '';
+      const taskText = (agent.currentTask || '').trim();
+
+      const portrait = imgUrl
+        ? `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(agent.name)}" loading="lazy"
+             data-fallback-agent="${escapeHtml(agent.id)}"
+             class="w-full h-full object-cover" onerror="handleCardImgError(this)" />`
+        : `<div class="w-full h-full flex flex-col items-center justify-center bg-navy-950/75">
+             <span class="text-2xl sm:text-3xl select-none">${escapeHtml(meta.emoji)}</span>
+             <span class="text-[9px] font-bold text-slate-400 mt-0.5 truncate max-w-[90%]">${escapeHtml(agent.role || pos)}</span>
+           </div>`;
+
+      return `
+        <div data-agent-card="${escapeHtml(agent.id)}"
+          class="ef-card ${tierCls} w-full max-w-[148px] mx-auto rounded-xl p-1.5 sm:p-2 cursor-pointer select-none flex flex-col">
+          <div class="flex items-center justify-between mb-1 px-0.5">
+            <div class="flex items-baseline gap-1">
+              <span class="text-xs sm:text-sm font-black ${ovrColor}">${escapeHtml(ovr)}</span>
+              <span class="text-[9px] sm:text-[10px] font-bold text-slate-200">${escapeHtml(pos)}</span>
+            </div>
+            <button type="button" data-quick-upload="${escapeHtml(agent.id)}" title="카드 이미지 업로드"
+              class="p-1 rounded-md bg-navy-950/75 hover:bg-cyan-500 hover:text-navy-950 text-slate-300 border border-slate-700/80 transition">
+              <i data-lucide="camera" class="w-3 h-3"></i>
+            </button>
+          </div>
+
+          <div class="relative w-full aspect-[4/4.1] rounded-lg overflow-hidden border border-white/15 mb-1.5 bg-navy-950">
+            ${portrait}
+            ${meta.isCaptain ? '<span class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-amber-400 text-navy-950 text-[8px] font-black shadow">CAPTAIN</span>' : ''}
+            ${st.dot ? `<span class="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full ${st.dot}"></span>` : ''}
+          </div>
+
+          <div class="text-center space-y-1 flex-1 flex flex-col justify-between">
+            <div>
+              <div class="text-xs sm:text-sm font-black text-white truncate">${escapeHtml(agent.name)}</div>
+              <div class="mt-0.5 inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-bold border ${st.cls}">
+                ${escapeHtml(st.text)}
+              </div>
+            </div>
+            <div class="mt-1 px-1.5 py-1 rounded-md bg-navy-950/75 border border-white/5 text-[9px] sm:text-[10px] text-slate-300 leading-tight line-clamp-2 min-h-[26px] flex items-center justify-center">
+              ${escapeHtml(taskText || '지시 대기 중')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSquadPitch() {
+      const rowAttack = document.getElementById('row-attack');
+      const rowMid = document.getElementById('row-mid');
+      const rowDef = document.getElementById('row-def');
+
+      const sorted = [...agents].sort((a, b) => getAgentMeta(a.id).order - getAgentMeta(b.id).order);
+      const attack = [];
+      const mid = [];
+      const def = [];
+      let totalPower = 0;
+
+      for (const agent of sorted) {
+        totalPower += Number(agent.ovr || 90) * 4.7;
+        const pos = String(agent.position || getAgentMeta(agent.id).defaultPos).toUpperCase();
+        if (['LWF', 'CF', 'RWF', 'ST', 'LW', 'RW', 'SS'].includes(pos)) {
+          attack.push(agent);
+        } else if (['AMF', 'CM', 'CMF', 'DMF', 'LMF', 'RMF'].includes(pos)) {
+          mid.push(agent);
+        } else {
+          def.push(agent);
+        }
+      }
+
+      rowAttack.innerHTML = attack.map(createAgentCardHTML).join('');
+      rowMid.innerHTML = mid.map(createAgentCardHTML).join('');
+      rowDef.innerHTML = def.map(a => `<div class="w-[126px] sm:w-[148px]">${createAgentCardHTML(a)}</div>`).join('');
+
+      document.getElementById('teamPowerBadge').textContent = agents.length
+        ? `팀 파워 ${Math.round(totalPower).toLocaleString()}`
+        : '팀 파워 -';
+
+      // Sync Bottom Target Agent Selector
+      const sel = document.getElementById('targetAgentSelect');
+      const prevVal = sel.value;
+      const orderedForSelect = [
+        ...sorted.filter(a => a.id === 'chonggwal'),
+        ...sorted.filter(a => a.id !== 'chonggwal')
+      ];
+      sel.innerHTML = orderedForSelect.map(a => {
+        const meta = getAgentMeta(a.id);
+        const suffix = a.id === 'chonggwal' ? ' (전체 조율)' : '';
+        return `<option value="${escapeHtml(a.id)}">${escapeHtml(meta.emoji)} ${escapeHtml(a.name)}${escapeHtml(suffix)}</option>`;
+      }).join('');
+
+      if (prevVal && [...sel.options].some(o => o.value === prevVal)) {
+        sel.value = prevVal;
+      } else if (sel.options.length) {
+        sel.value = 'chonggwal';
+      }
+
+      lucide.createIcons();
+    }
+
+    async function loadAgents(silent = false) {
+      try {
+        const data = await apiFetch('/api/agents');
+        const list = Array.isArray(data.agents) ? data.agents : [];
+        // Compare serialized snapshot to avoid unnecessary pitch image flicker
+        const nextSnap = JSON.stringify(list);
+        if (nextSnap !== window._lastAgentsSnap) {
+          const prevNames = agents.map(a => `${a.id}:${a.name}`).join('|');
+          window._lastAgentsSnap = nextSnap;
+          agents = list;
+          renderSquadPitch();
+          const nextNames = agents.map(a => `${a.id}:${a.name}`).join('|');
+          if (prevNames !== nextNames && feedMap.size > 0) {
+            renderOwnerConfirmSection();
+            renderFeedList();
+          }
+          if (activeAgentId && !document.getElementById('agentModal').classList.contains('hidden')) {
+            refreshOpenAgentStatus(activeAgentId);
+          }
+        }
+        return true;
+      } catch (err) {
+        if (err instanceof AuthError) return false;
+        if (!silent) showToast(`비서 목록 불러오기 실패: ${err.message}`, 'error');
+        return false;
+      }
+    }
+
+    function refreshOpenAgentStatus(agentId) {
+      const agent = agents.find(a => a.id === agentId);
+      if (!agent) return;
+      const st = getAgentStatusBadge(agent.status);
+      const pill = document.getElementById('modalAgentStatusPill');
+      pill.className = `px-2 py-0.5 rounded-full text-[11px] font-bold border ${st.cls}`;
+      pill.textContent = st.text;
+      document.getElementById('modalAgentTask').textContent = agent.currentTask || '지시 대기 중';
+    }
+
+    function openAgentModal(agentId) {
+      const agent = agents.find(a => a.id === agentId);
+      if (!agent) return;
+      activeAgentId = agentId;
+      const meta = getAgentMeta(agent.id);
+      const pos = agent.position || meta.defaultPos;
+
+      document.getElementById('modalAgentPos').textContent = pos;
+      document.getElementById('modalAgentHeaderName').textContent = agent.name + (meta.isCaptain ? ' (주장)' : '');
+      document.getElementById('modalAgentOvrBadge').textContent = `OVR ${agent.ovr ?? 90}`;
+      document.getElementById('modalAgentIdBadge').textContent = agent.id;
+      refreshOpenAgentStatus(agentId);
+
+      const avatar = document.getElementById('modalAgentAvatar');
+      const imgUrl = agent.imageUrl ? withToken(agent.imageUrl) : '';
+      avatar.innerHTML = imgUrl
+        ? `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(agent.name)}" data-fallback-agent="${escapeHtml(agent.id)}" class="w-full h-full object-cover" onerror="handleCardImgError(this)" />`
+        : `<span class="text-4xl">${escapeHtml(meta.emoji)}</span>`;
+
+      document.getElementById('modalUploadImgBtn').onclick = () => triggerCardImageUpload(agent.id);
+      document.getElementById('editAgentName').value = agent.name || '';
+      const posSel = document.getElementById('editAgentPos');
+      if (![...posSel.options].some(o => o.value === pos)) {
+        const opt = document.createElement('option');
+        opt.value = pos;
+        opt.textContent = pos;
+        posSel.appendChild(opt);
+      }
+      posSel.value = pos;
+      document.getElementById('editAgentOvr').value = agent.ovr ?? 90;
+      document.getElementById('editAgentRole').value = agent.role || '';
+      document.getElementById('editAgentPrompt').value = agent.systemPrompt || '';
+      document.getElementById('chonggwalUpgradeBox').classList.toggle('hidden', agent.id !== 'chonggwal');
+
+      openModal('agentModal');
+    }
+
+    async function requestSquadUpgrade(btnEl, closeAgentModalAfter = false) {
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.classList.add('opacity-60');
+      }
+      try {
+        await apiFetch('/api/upgrade', { method: 'POST' });
+        playBeep('success');
+        showToast('총괄이가 능력 업그레이드 분석을 시작했습니다! 완료되면 컨펌 요청이 올라옵니다.', 'success');
+        if (closeAgentModalAfter) closeModal('agentModal');
+        if (currentMainTab !== 'feed') switchMainTab('feed');
+        setTimeout(() => pollNow(false), 450);
+      } catch (err) {
+        if (!(err instanceof AuthError)) {
+          showToast(`능력 업그레이드 요청 실패: ${err.message}`, 'error');
+        }
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.classList.remove('opacity-60');
+        }
+      }
+    }
+
+    function bumpEditOvr() {
+      const input = document.getElementById('editAgentOvr');
+      const cur = parseInt(input.value, 10) || 90;
+      const next = Math.min(105, cur + 1);
+      input.value = next;
+      document.getElementById('modalAgentOvrBadge').textContent = `OVR ${next}`;
+      playBeep('success');
+    }
+
+    function triggerCardImageUpload(agentId) {
+      uploadTargetAgentId = agentId;
+      const input = document.getElementById('cardImageInput');
+      input.value = '';
+      input.click();
+    }
+
+    document.getElementById('cardImageInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file || !uploadTargetAgentId) return;
+
+      if (file.size > 8 * 1024 * 1024) {
+        showToast('이미지는 8MB 이하만 업로드할 수 있습니다.', 'error');
+        return;
+      }
+
+      const targetId = uploadTargetAgentId;
+      const formData = new FormData();
+      formData.append('file', file);
+
+      showToast('카드 이미지를 서버에 업로드 중...', 'info');
+      try {
+        const res = await apiFetch(`/api/agents/${encodeURIComponent(targetId)}/image`, {
+          method: 'POST',
+          body: formData
+        });
+        const agent = agents.find(a => a.id === targetId);
+        if (agent && res.imageUrl) {
+          agent.imageUrl = res.imageUrl;
+          window._lastAgentsSnap = JSON.stringify(agents);
+          renderSquadPitch();
+          if (activeAgentId === targetId && !document.getElementById('agentModal').classList.contains('hidden')) {
+            openAgentModal(targetId);
+          }
+        } else {
+          await loadAgents(true);
+        }
+        playBeep('success');
+        showToast('카드 이미지가 저장되었습니다! (모든 기기 동기화)', 'success');
+      } catch (err) {
+        if (!(err instanceof AuthError)) {
+          showToast(`이미지 업로드 실패: ${err.message}`, 'error');
+        }
+      }
+    });
+
+    async function saveAgentEdits() {
+      if (!activeAgentId) return;
+      const btn = document.getElementById('saveAgentBtn');
+      const payload = {
+        name: document.getElementById('editAgentName').value.trim(),
+        position: document.getElementById('editAgentPos').value,
+        ovr: Math.min(105, Math.max(1, parseInt(document.getElementById('editAgentOvr').value, 10) || 90)),
+        role: document.getElementById('editAgentRole').value.trim(),
+        systemPrompt: document.getElementById('editAgentPrompt').value
+      };
+
+      if (!payload.name) {
+        showToast('비서 이름을 입력해주세요.', 'warning');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = '저장 중...';
+      try {
+        const res = await apiFetch(`/api/agents/${encodeURIComponent(activeAgentId)}`, {
+          method: 'PUT',
+          json: payload
+        });
+        if (res.agent) {
+          const idx = agents.findIndex(a => a.id === activeAgentId);
+          if (idx >= 0) agents[idx] = res.agent;
+          window._lastAgentsSnap = JSON.stringify(agents);
+          renderSquadPitch();
+        } else {
+          await loadAgents(true);
+        }
+        closeModal('agentModal');
+        playBeep('success');
+        showToast(`${payload.name} 정보가 저장되었습니다.`, 'success');
+      } catch (err) {
+        if (!(err instanceof AuthError)) {
+          showToast(`저장 실패: ${err.message}`, 'error');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '변경 사항 저장';
+      }
+    }
+
+    // =========================================================================
+    // 6. INLINE MEDIA RENDERING & LIGHTBOX / DOC READER
+    // =========================================================================
+    function renderMediaListHTML(mediaList) {
+      if (!Array.isArray(mediaList) || !mediaList.length) return '';
+      const blocks = mediaList.map((m) => {
+        const rawUrl = safeUrl(m.url);
+        if (!rawUrl) return '';
+        const tokenUrl = withToken(rawUrl);
+        const name = m.name || rawUrl.split('/').pop() || '파일';
+        const type = m.type || 'other';
+
+        if (type === 'video') {
+          return `
+            <div class="rounded-xl overflow-hidden bg-black border border-slate-700/90">
+              <video controls playsinline preload="metadata" src="${escapeHtml(tokenUrl)}" class="w-full max-h-[380px] bg-black"></video>
+              <div class="px-3 py-1.5 bg-navy-950 flex items-center justify-between gap-2 text-[11px]">
+                <span class="text-slate-300 truncate">🎬 ${escapeHtml(name)}</span>
+                <a href="${escapeHtml(tokenUrl)}" target="_blank" rel="noopener" class="text-cyan-400 hover:underline font-bold shrink-0">새 창</a>
+              </div>
+            </div>`;
+        }
+
+        if (type === 'image') {
+          return `
+            <div class="rounded-xl overflow-hidden bg-navy-950 border border-slate-700/90 inline-block max-w-full">
+              <img src="${escapeHtml(tokenUrl)}" alt="${escapeHtml(name)}" loading="lazy"
+                data-lightbox-url="${escapeHtml(tokenUrl)}" data-lightbox-name="${escapeHtml(name)}"
+                class="lightbox-trigger max-h-[300px] w-auto max-w-full object-contain cursor-zoom-in block mx-auto" />
+              <div class="px-3 py-1.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[11px]">
+                <span class="text-slate-300 truncate">🖼️ ${escapeHtml(name)}</span>
+                <span class="text-cyan-400 font-bold shrink-0">탭하여 확대</span>
+              </div>
+            </div>`;
+        }
+
+        if (type === 'audio') {
+          return `
+            <div class="rounded-xl bg-navy-950 border border-slate-700/90 p-3 space-y-2">
+              <div class="text-[11px] font-bold text-slate-300 truncate">🎵 ${escapeHtml(name)}</div>
+              <audio controls preload="metadata" src="${escapeHtml(tokenUrl)}" class="w-full"></audio>
+            </div>`;
+        }
+
+        if (type === 'doc') {
+          return `
+            <button type="button" data-doc-url="${escapeHtml(rawUrl)}" data-doc-name="${escapeHtml(name)}"
+              class="doc-open-btn w-full sm:w-auto flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-navy-950 hover:bg-navy-800 border border-cyan-500/40 text-left transition">
+              <span class="text-lg">📄</span>
+              <div class="min-w-0 flex-1">
+                <div class="text-xs font-bold text-cyan-200 truncate">${escapeHtml(name)}</div>
+                <div class="text-[10px] text-slate-400">탭하여 문서 본문 읽기</div>
+              </div>
+              <i data-lucide="book-open" class="w-4 h-4 text-cyan-400 shrink-0"></i>
+            </button>`;
+        }
+
+        return `
+          <a href="${escapeHtml(tokenUrl)}" target="_blank" rel="noopener"
+            class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-navy-950 hover:bg-navy-800 border border-slate-700 text-xs font-bold text-cyan-300 transition">
+            <span>📎</span>
+            <span class="truncate max-w-[240px]">${escapeHtml(name)}</span>
+          </a>`;
+      }).filter(Boolean);
+
+      if (!blocks.length) return '';
+      return `<div class="mt-3 space-y-2.5">${blocks.join('')}</div>`;
+    }
+
+    function openLightbox(url, name) {
+      const safe = safeUrl(url);
+      if (!safe) return;
+      document.getElementById('lightboxTitle').textContent = name || '이미지 미리보기';
+      document.getElementById('lightboxImg').src = safe;
+      document.getElementById('lightboxImg').alt = name || '';
+      document.getElementById('lightboxDownload').href = safe;
+      openModal('lightboxModal');
+    }
+
+    async function openDocModal(rawUrl, name) {
+      const safe = safeUrl(rawUrl);
+      if (!safe) return;
+      document.getElementById('docModalTitle').textContent = name || '문서 보기';
+      document.getElementById('docModalDownload').href = withToken(safe);
+      const body = document.getElementById('docModalBody');
+      body.innerHTML = '<div class="py-8 text-center text-slate-400">문서를 불러오는 중...</div>';
+      currentDocRawText = '';
+      openModal('docModal');
+
+      try {
+        const text = await apiFetch(safe, { rawText: true });
+        currentDocRawText = text;
+        body.innerHTML = renderSafeMarkdown(text);
+      } catch (err) {
+        if (err instanceof AuthError) {
+          closeModal('docModal');
+          return;
+        }
+        body.innerHTML = `<div class="p-4 rounded-xl bg-rose-950/50 border border-rose-500/40 text-rose-200">문서를 불러오지 못했습니다: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function copyCurrentDocText() {
+      if (!currentDocRawText) return;
+      copyTextToClipboard(currentDocRawText, '문서 본문이 복사되었습니다.');
+    }
+
+    // =========================================================================
+    // 7. FEED POLLING, PINNED OWNER CONFIRMS & DECISIONS
+    // =========================================================================
+    function isOwnerPending(item) {
+      return Boolean(item && item.confirm && item.confirm.level === 'owner' && item.confirm.state === 'pending');
+    }
+
+    function isAutoApproved(item) {
+      return Boolean(item && item.confirm && item.confirm.level === 'chonggwal' && item.confirm.state === 'auto_approved');
+    }
+
+    function getSortedFeedItems() {
+      return Array.from(feedMap.values()).sort((a, b) => {
+        const seqDiff = (Number(b.seq) || 0) - (Number(a.seq) || 0);
+        if (seqDiff !== 0) return seqDiff;
+        return String(b.time || '').localeCompare(String(a.time || ''));
+      });
+    }
+
+    function updatePendingCounters(pendingCount) {
+      currentPendingOwner = pendingCount;
+      const badge = document.getElementById('headerPendingCount');
+      badge.textContent = pendingCount;
+      badge.classList.toggle('hidden', pendingCount <= 0);
+      document.getElementById('pinnedPendingBadge').textContent = `${pendingCount}건`;
+      document.title = pendingCount > 0
+        ? `(${pendingCount}) 묘캣 AI 스쿼드 지휘소 v3`
+        : '묘캣 AI 스쿼드 지휘소 v3';
+    }
+
+    function renderRouteBadgesHTML(fromId, toId) {
+      const from = getAgentDisplay(fromId);
+      const fromCls = from.isOwner
+        ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+        : 'bg-navy-950 text-cyan-200 border-slate-700';
+
+      if (!toId) {
+        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-bold ${fromCls}">${escapeHtml(from.emoji)} ${escapeHtml(from.name)}</span>`;
+      }
+      const to = getAgentDisplay(toId);
+      const toCls = to.isOwner
+        ? 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+        : 'bg-navy-950 text-emerald-200 border-slate-700';
+
+      return `
+        <span class="inline-flex items-center gap-1">
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-bold ${fromCls}">${escapeHtml(from.emoji)} ${escapeHtml(from.name)}</span>
+          <span class="text-cyan-400 font-black text-xs">→</span>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-bold ${toCls}">${escapeHtml(to.emoji)} ${escapeHtml(to.name)}</span>
+        </span>`;
+    }
+
+    function renderKindBadgeHTML(kind) {
+      const info = KIND_LABELS[kind] || { label: kind || '기록', cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+      return `<span class="px-2 py-0.5 rounded-full border text-[10px] font-black ${info.cls}">${escapeHtml(info.label)}</span>`;
+    }
+
+    function renderConfirmBadgeHTML(confirm) {
+      if (!confirm) return '';
+      if (confirm.level === 'owner' && confirm.state === 'pending') {
+        return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/25 text-rose-200 border border-rose-500/60">🚨 묘캣님 컨펌 필요</span>`;
+      }
+      if (confirm.level === 'chonggwal' && confirm.state === 'auto_approved') {
+        return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-500/25 text-purple-200 border border-purple-400/50">🤖 총괄이 대신 승인</span>`;
+      }
+      if (confirm.level === 'owner' && confirm.state === 'approved') {
+        return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/45">✅ 묘캣님 승인</span>`;
+      }
+      if (confirm.level === 'owner' && confirm.state === 'rejected') {
+        return `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/20 text-rose-300 border border-rose-500/45">↩️ 묘캣님 반려</span>`;
+      }
+      return '';
+    }
+
+    function renderOwnerConfirmSection() {
+      const items = getSortedFeedItems().filter(isOwnerPending);
+      const sec = document.getElementById('ownerConfirmSection');
+      const listEl = document.getElementById('ownerConfirmList');
+
+      if (!items.length) {
+        sec.classList.add('hidden');
+        listEl.innerHTML = '';
+        return;
+      }
+
+      sec.classList.remove('hidden');
+      listEl.innerHTML = items.map(item => {
+        const savedDraft = draftFeedback[item.id] || '';
+        return `
+          <article class="bg-navy-900/95 confirm-glow rounded-2xl p-3.5 sm:p-4 space-y-3" data-confirm-card="${escapeHtml(item.id)}">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${renderRouteBadgesHTML(item.from, item.to)}
+                ${renderKindBadgeHTML(item.kind)}
+              </div>
+              <span class="text-[11px] text-slate-400 font-mono">${escapeHtml(formatTime(item.time))}</span>
+            </div>
+
+            <div>
+              <h3 class="text-sm sm:text-base font-black text-white break-words">${escapeHtml(item.title || '(제목 없음)')}</h3>
+              ${item.text ? `<div class="mt-1.5 text-xs sm:text-sm text-slate-200 leading-relaxed whitespace-pre-wrap break-words bg-navy-950/75 border border-slate-800 rounded-xl p-3">${escapeHtml(item.text)}</div>` : ''}
+            </div>
+
+            ${renderMediaListHTML(item.media)}
+
+            <div class="pt-2 border-t border-slate-800/90 space-y-2.5">
+              <input type="text" data-feedback-input="${escapeHtml(item.id)}" value="${escapeHtml(savedDraft)}"
+                placeholder="피드백 또는 반려 사유 입력 (선택 · 반려 시 모든 비서에게 학습됩니다)"
+                class="feedback-input w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400" />
+              <div class="grid grid-cols-2 gap-2.5">
+                <button type="button" data-decision="rejected" data-item-id="${escapeHtml(item.id)}"
+                  class="decision-btn py-2.5 sm:py-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/55 text-rose-200 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 transition">
+                  ↩️ 반려하기
+                </button>
+                <button type="button" data-decision="approved" data-item-id="${escapeHtml(item.id)}"
+                  class="decision-btn py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-navy-950 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 transition">
+                  ✅ 승인하기
+                </button>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    function renderFeedList() {
+      const container = document.getElementById('feedContainer');
+      const allItems = getSortedFeedItems();
+
+      const filtered = allItems.filter(item => {
+        if (currentFeedFilter === 'pending') return isOwnerPending(item);
+        if (currentFeedFilter === 'auto') return isAutoApproved(item);
+        if (currentFeedFilter === 'error') return item.kind === 'error';
+        return true;
+      });
+
+      if (!filtered.length) {
+        container.innerHTML = `
+          <div class="bg-navy-900/60 border border-slate-800 rounded-2xl p-8 text-center space-y-1.5">
+            <div class="text-2xl">📭</div>
+            <div class="text-xs sm:text-sm font-bold text-slate-300">표시할 활동 기록이 없습니다.</div>
+            <p class="text-[11px] text-slate-500">아래 입력창에서 총괄이 또는 원하는 비서에게 지시를 내려보세요.</p>
+          </div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(item => {
+        const pending = isOwnerPending(item);
+        const autoApp = isAutoApproved(item);
+        const rawText = String(item.text || '');
+        const isLong = rawText.length > 360 || rawText.split('\n').length > 8;
+        const expanded = expandedFeedIds.has(item.id);
+        const shownText = (isLong && !expanded) ? rawText.slice(0, 340) + '...' : rawText;
+
+        const isErr = item.kind === 'error';
+        const borderCls = isErr
+          ? 'border-rose-500/80 bg-rose-950/35 shadow-lg shadow-rose-950/30'
+          : pending
+            ? 'border-rose-500/55 bg-navy-900/95'
+            : autoApp
+              ? 'border-purple-500/40 bg-navy-900/90'
+              : 'border-slate-800/90 bg-navy-900/90';
+
+        const titleHtml = item.title
+          ? `<h3 class="text-sm sm:text-base font-bold break-words ${isErr ? 'text-rose-200' : 'text-white'}">${isErr ? '⚠️ ' : ''}${escapeHtml(item.title)}</h3>`
+          : '';
+
+        const textHtml = shownText
+          ? (isErr
+              ? `<div class="mt-2 px-3 py-2.5 rounded-xl bg-rose-950/75 border border-rose-500/50 text-xs sm:text-sm font-medium text-rose-200 leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(shownText)}</div>`
+              : `<p class="mt-1.5 text-xs sm:text-sm text-slate-300 leading-relaxed whitespace-pre-wrap break-words">${escapeHtml(shownText)}</p>`)
+          : '';
+
+        const confirmNote = item.confirm?.reason
+          ? `<div class="mt-2 px-3 py-2 rounded-xl bg-purple-950/45 border border-purple-500/35 text-xs text-purple-200"><strong>위임 사유:</strong> ${escapeHtml(item.confirm.reason)}</div>`
+          : '';
+
+        const feedbackNote = item.confirm?.feedback
+          ? `<div class="mt-2 px-3 py-2 rounded-xl bg-navy-950 border border-slate-700 text-xs text-amber-200"><strong>묘캣님 피드백:</strong> ${escapeHtml(item.confirm.feedback)}</div>`
+          : '';
+
+        return `
+          <article class="rounded-2xl border p-3.5 sm:p-4 transition ${borderCls}">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${renderRouteBadgesHTML(item.from, item.to)}
+                ${renderKindBadgeHTML(item.kind)}
+                ${renderConfirmBadgeHTML(item.confirm)}
+              </div>
+              <span class="text-[11px] text-slate-500 font-mono">${escapeHtml(formatTime(item.time))}</span>
+            </div>
+
+            ${titleHtml}
+            ${textHtml}
+            ${isLong ? `
+              <button type="button" data-toggle-expand="${escapeHtml(item.id)}"
+                class="mt-1.5 text-[11px] font-bold text-cyan-400 hover:text-cyan-300">
+                ${expanded ? '접기 ▲' : '전체 내용 보기 ▼'}
+              </button>` : ''}
+
+            ${confirmNote}
+            ${feedbackNote}
+            ${renderMediaListHTML(item.media)}
+
+            ${pending ? `
+              <div class="mt-3 pt-2.5 border-t border-slate-800/80">
+                <button type="button" onclick="scrollToOwnerConfirms()"
+                  class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-200 text-xs font-black transition">
+                  ↑ 상단 컨펌 영역에서 승인 / 반려하기
+                </button>
+              </div>` : ''}
+          </article>
+        `;
+      }).join('');
+
+      lucide.createIcons();
+    }
+
+    function setFeedFilter(filter) {
+      currentFeedFilter = filter;
+      ['all', 'pending', 'auto', 'error'].forEach(f => {
+        const btn = document.getElementById(`feedChip-${f}`);
+        if (!btn) return;
+        btn.className = f === filter
+          ? 'px-3 py-1.5 rounded-xl text-xs font-black bg-cyan-500 text-navy-950 whitespace-nowrap transition'
+          : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-navy-900 border border-slate-800 text-slate-300 hover:bg-navy-800 whitespace-nowrap transition';
+      });
+      renderFeedList();
+    }
+
+    async function pollFeed(forceFull = false) {
+      try {
+        const url = (!forceFull && lastSeq !== null)
+          ? `/api/feed?since=${encodeURIComponent(lastSeq)}`
+          : '/api/feed';
+        const data = await apiFetch(url);
+
+        if (!isConnected) {
+          checkHealth();
+        }
+
+        const incoming = Array.isArray(data.items) ? data.items : [];
+        let changed = false;
+
+        if (forceFull && lastSeq === null) {
+          feedMap.clear();
+          changed = true;
+        }
+
+        for (const item of incoming) {
+          if (!item || !item.id) continue;
+          feedMap.set(item.id, item); // Replace existing item with same id
+          if (typeof item.seq === 'number') {
+            lastSeq = lastSeq === null ? item.seq : Math.max(lastSeq, item.seq);
+          }
+          changed = true;
+        }
+
+        if (typeof data.seq === 'number') {
+          lastSeq = lastSeq === null ? data.seq : Math.max(lastSeq, data.seq);
+        }
+
+        const serverPending = typeof data.pendingOwner === 'number'
+          ? data.pendingOwner
+          : getSortedFeedItems().filter(isOwnerPending).length;
+
+        const increased = prevPendingOwner !== null && serverPending > prevPendingOwner;
+        prevPendingOwner = serverPending;
+        updatePendingCounters(serverPending);
+
+        if (changed) {
+          renderOwnerConfirmSection();
+          renderFeedList();
+        }
+
+        if (increased) {
+          const newestPending = getSortedFeedItems().find(isOwnerPending);
+          fireOwnerConfirmAlert(serverPending, newestPending ? newestPending.title : '');
+        }
+        return true;
+      } catch (err) {
+        if (err instanceof AuthError) return false;
+        setConnectionUI(false);
+        return false;
+      }
+    }
+
+    async function submitDecision(itemId, decision, btnEl) {
+      const card = btnEl ? btnEl.closest('[data-confirm-card]') : null;
+      const inputEl = card ? card.querySelector('.feedback-input') : null;
+      const feedback = (inputEl ? inputEl.value : (draftFeedback[itemId] || '')).trim();
+
+      const btns = card ? card.querySelectorAll('.decision-btn') : [];
+      btns.forEach(b => { b.disabled = true; b.classList.add('opacity-50'); });
+
+      try {
+        await apiFetch(`/api/feed/${encodeURIComponent(itemId)}/decision`, {
+          method: 'POST',
+          json: { decision, feedback }
+        });
+        delete draftFeedback[itemId];
+        playBeep(decision === 'approved' ? 'success' : 'notify');
+        showToast(
+          decision === 'approved'
+            ? '✅ 승인 완료! 총괄이가 다음 단계를 이어서 진행합니다.'
+            : '↩️ 반려 완료! 반려 사유가 모든 비서에게 학습됩니다.',
+          decision === 'approved' ? 'success' : 'warning'
+        );
+        await pollNow(false);
+      } catch (err) {
+        btns.forEach(b => { b.disabled = false; b.classList.remove('opacity-50'); });
+        if (!(err instanceof AuthError)) {
+          showToast(`컨펌 처리 실패: ${err.message}`, 'error');
+        }
+      }
+    }
+
+    // =========================================================================
+    // 8. COMMAND SUBMISSION & VOICE INPUT (POST /api/command)
+    // =========================================================================
+    let recognition = null;
+    let isRecording = false;
+
+    function toggleVoiceInput() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        showToast('이 브라우저는 음성 인식을 지원하지 않습니다. Chrome 또는 Edge를 사용해주세요.', 'warning');
+        return;
+      }
+      if (isRecording && recognition) {
+        recognition.stop();
+        return;
+      }
+
+      recognition = new SR();
+      recognition.lang = 'ko-KR';
+      recognition.interimResults = false;
+      const btn = document.getElementById('voiceBtn');
+
+      recognition.onstart = () => {
+        isRecording = true;
+        btn.classList.add('recording-pulse', 'bg-rose-500/20', 'border-rose-500', 'text-rose-400');
+        showToast('듣고 있습니다... 말씀해주세요!', 'info');
+      };
+      recognition.onresult = (e) => {
+        const transcript = e.results?.[0]?.[0]?.transcript || '';
+        if (transcript) {
+          const input = document.getElementById('commandInput');
+          input.value = input.value ? `${input.value} ${transcript}` : transcript;
+          input.focus();
+          showToast('음성 인식 완료! 확인 후 지시 버튼을 누르세요.', 'success');
+        }
+      };
+      recognition.onerror = (e) => {
+        if (e.error === 'not-allowed') {
+          showToast('마이크 권한이 거부되었습니다. 브라우저 설정에서 허용해주세요.', 'error');
+        } else if (e.error !== 'no-speech') {
+          showToast('음성 인식 중 오류가 발생했습니다.', 'warning');
+        }
+      };
+      recognition.onend = () => {
+        isRecording = false;
+        btn.classList.remove('recording-pulse', 'bg-rose-500/20', 'border-rose-500', 'text-rose-400');
+      };
+      recognition.start();
+    }
+
+    async function submitCommand() {
+      const input = document.getElementById('commandInput');
+      const command = input.value.trim();
+      if (!command) return;
+
+      const target = document.getElementById('targetAgentSelect').value || 'chonggwal';
+      const btn = document.getElementById('sendCmdBtn');
+
+      btn.disabled = true;
+      btn.classList.add('opacity-60');
+      try {
+        await apiFetch('/api/command', {
+          method: 'POST',
+          json: { command, target }
+        });
+        input.value = '';
+        playBeep('success');
+        const tDisp = getAgentDisplay(target);
+        showToast(`${tDisp.name}에게 지시를 전달했습니다! 백그라운드에서 작업을 시작합니다.`, 'success');
+        if (currentMainTab !== 'feed') switchMainTab('feed');
+        setTimeout(() => pollNow(false), 450);
+      } catch (err) {
+        if (!(err instanceof AuthError)) {
+          showToast(`지시 전송 실패: ${err.message}`, 'error');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove('opacity-60');
+      }
+    }
+
+    // =========================================================================
+    // 9. MEDIA LIBRARY (GET /api/media, POST /api/media/upload)
+    // =========================================================================
+    function renderMediaFolderTabs() {
+      const el = document.getElementById('mediaFolderTabs');
+      const folders = mediaFolders.length ? mediaFolders : ['outputs', 'sources'];
+      el.innerHTML = folders.map(f => {
+        const active = f === currentMediaFolder;
+        const label = FOLDER_LABELS[f] || f;
+        return `
+          <button type="button" data-media-folder="${escapeHtml(f)}"
+            class="media-folder-btn px-3.5 py-1.5 rounded-xl text-xs whitespace-nowrap transition ${
+              active
+                ? 'bg-cyan-500 text-navy-950 font-black'
+                : 'bg-navy-950 border border-slate-800 text-slate-300 hover:bg-navy-800 font-bold'
+            }">
+            📁 ${escapeHtml(label)}
+          </button>`;
+      }).join('');
+
+      // Sync upload folder select
+      const sel = document.getElementById('uploadFolderSelect');
+      const prev = sel.value || 'sources';
+      const uploadChoices = folders.includes('sources') ? ['sources', ...folders.filter(f => f !== 'sources')] : folders;
+      sel.innerHTML = uploadChoices.map(f => `<option value="${escapeHtml(f)}">업로드: ${escapeHtml(f)}</option>`).join('');
+      if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+    }
+
+    function renderMediaGrid() {
+      const grid = document.getElementById('mediaGrid');
+      if (!mediaFiles.length) {
+        grid.innerHTML = `
+          <div class="col-span-full bg-navy-900/60 border border-slate-800 rounded-2xl p-8 text-center space-y-1.5">
+            <div class="text-2xl">📂</div>
+            <div class="text-xs sm:text-sm font-bold text-slate-300">'${escapeHtml(currentMediaFolder)}' 폴더에 파일이 없습니다.</div>
+            <p class="text-[11px] text-slate-500">상단 '파일 올리기' 버튼으로 폰에서 영상·이미지 소스를 올릴 수 있습니다.</p>
+          </div>`;
+        return;
+      }
+
+      grid.innerHTML = mediaFiles.map(file => {
+        const rawUrl = safeUrl(file.url);
+        const tokenUrl = withToken(rawUrl);
+        const type = file.type || 'other';
+        const metaLine = [formatFileSize(file.size), formatTime(file.mtime)].filter(Boolean).join(' · ');
+
+        let preview = '';
+        if (type === 'video' && tokenUrl) {
+          preview = `<video controls playsinline preload="metadata" src="${escapeHtml(tokenUrl)}" class="w-full aspect-video rounded-xl bg-black border border-slate-800"></video>`;
+        } else if (type === 'image' && tokenUrl) {
+          preview = `
+            <div class="rounded-xl overflow-hidden bg-navy-950 border border-slate-800">
+              <img src="${escapeHtml(tokenUrl)}" alt="${escapeHtml(file.name)}" loading="lazy"
+                data-lightbox-url="${escapeHtml(tokenUrl)}" data-lightbox-name="${escapeHtml(file.name)}"
+                class="lightbox-trigger w-full h-48 object-contain cursor-zoom-in" />
+            </div>`;
+        } else if (type === 'audio' && tokenUrl) {
+          preview = `
+            <div class="p-3 rounded-xl bg-navy-950 border border-slate-800">
+              <audio controls preload="metadata" src="${escapeHtml(tokenUrl)}" class="w-full"></audio>
+            </div>`;
+        } else if (type === 'doc' && rawUrl) {
+          preview = `
+            <button type="button" data-doc-url="${escapeHtml(rawUrl)}" data-doc-name="${escapeHtml(file.name)}"
+              class="doc-open-btn w-full py-6 rounded-xl bg-navy-950 hover:bg-navy-800 border border-cyan-500/35 flex flex-col items-center justify-center gap-1.5 transition">
+              <span class="text-2xl">📄</span>
+              <span class="text-xs font-bold text-cyan-300">문서 본문 읽기</span>
+            </button>`;
+        } else {
+          preview = `
+            <div class="py-6 rounded-xl bg-navy-950 border border-slate-800 flex flex-col items-center justify-center gap-1">
+              <span class="text-2xl">📎</span>
+              <span class="text-[11px] text-slate-400">미리보기 불가 파일</span>
+            </div>`;
+        }
+
+        return `
+          <div class="bg-navy-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-2.5 flex flex-col justify-between">
+            ${preview}
+            <div class="flex items-center justify-between gap-2 pt-1">
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-white truncate">${escapeHtml(file.name)}</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(metaLine)}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${type === 'doc' && rawUrl ? `
+                  <button type="button" data-doc-url="${escapeHtml(rawUrl)}" data-doc-name="${escapeHtml(file.name)}"
+                    class="doc-open-btn px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[11px] font-bold">읽기</button>` : ''}
+                ${tokenUrl ? `
+                  <a href="${escapeHtml(tokenUrl)}" target="_blank" rel="noopener"
+                    class="px-2.5 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-700 border border-slate-700 text-slate-200 text-[11px] font-bold">열기</a>` : ''}
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+
+      lucide.createIcons();
+    }
+
+    async function loadMediaLibrary(folder = currentMediaFolder, showMsg = false) {
+      const grid = document.getElementById('mediaGrid');
+      grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-slate-400">파일 목록을 불러오는 중...</div>';
+      try {
+        const qs = folder ? `?folder=${encodeURIComponent(folder)}` : '';
+        const data = await apiFetch(`/api/media${qs}`);
+        currentMediaFolder = data.folder || folder || 'outputs';
+        mediaFolders = Array.isArray(data.folders) && data.folders.length ? data.folders : ['outputs', 'sources'];
+        mediaFiles = Array.isArray(data.files) ? data.files : [];
+        renderMediaFolderTabs();
+        renderMediaGrid();
+        if (showMsg) showToast('결과물 보관함을 새로고침했습니다.', 'info');
+      } catch (err) {
+        if (err instanceof AuthError) return;
+        grid.innerHTML = `<div class="col-span-full bg-rose-950/40 border border-rose-500/40 rounded-2xl p-6 text-center text-xs text-rose-200">보관함을 불러오지 못했습니다: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    function triggerMediaUpload() {
+      const input = document.getElementById('mediaUploadInput');
+      input.value = '';
+      input.click();
+    }
+
+    document.getElementById('mediaUploadInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const folder = document.getElementById('uploadFolderSelect').value || 'sources';
+      const btn = document.getElementById('mediaUploadBtn');
+      const formData = new FormData();
+      formData.append('file', file);
+
+      btn.disabled = true;
+      btn.querySelector('span').textContent = '올리는 중...';
+      showToast(`'${file.name}' 업로드 중...`, 'info');
+
+      try {
+        await apiFetch(`/api/media/upload?folder=${encodeURIComponent(folder)}`, {
+          method: 'POST',
+          body: formData
+        });
+        playBeep('success');
+        showToast(`'${file.name}' 업로드 완료! (${folder})`, 'success');
+        currentMediaFolder = folder;
+        await loadMediaLibrary(folder, false);
+      } catch (err) {
+        if (!(err instanceof AuthError)) {
+          showToast(`파일 업로드 실패: ${err.message}`, 'error');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.querySelector('span').textContent = '파일 올리기';
+      }
+    });
+
+    // =========================================================================
+    // 10. POLICY PANEL (GET /api/policy, PUT /api/policy)
+    // =========================================================================
+    function renderPolicyForm() {
+      const ap = policyData.autoApprove || {};
+      ['research', 'plan', 'design', 'edit', 'upload'].forEach(k => {
+        const el = document.getElementById(`pol-${k}`);
+        if (el) el.checked = Boolean(ap[k]);
+      });
+      document.getElementById('pol-notes').value = policyData.notes || '';
+    }
+
+    async function loadPolicy(silent = false) {
+      try {
+        const data = await apiFetch('/api/policy');
+        policyData = {
+          autoApprove: Object.assign(
+            { research: true, plan: false, design: false, edit: false, upload: false },
+            data.autoApprove || {}
+          ),
+          notes: String(data.notes ?? '')
+        };
+        renderPolicyForm();
+      } catch (err) {
+        if (!(err instanceof AuthError) && !silent) {
+          showToast(`위임 규칙 불러오기 실패: ${err.message}`, 'error');
+        }
+      }
+    }
+
+    function handleUploadPolicyToggle(checkbox) {
+      if (!checkbox.checked) return;
+      // Warn once when enabling upload
+      let alreadyWarned = false;
+      try { alreadyWarned = sessionStorage.getItem(UPLOAD_WARNED_KEY) === '1'; } catch {}
+      if (!alreadyWarned) {
+        checkbox.checked = false;
+        openModal('uploadWarnModal');
+      }
+    }
+
+    function cancelUploadAutoApprove() {
+      document.getElementById('pol-upload').checked = false;
+      closeModal('uploadWarnModal');
+    }
+
+    function confirmUploadAutoApprove() {
+      try { sessionStorage.setItem(UPLOAD_WARNED_KEY, '1'); } catch {}
+      document.getElementById('pol-upload').checked = true;
+      closeModal('uploadWarnModal');
+      showToast('업로드 자동 승인이 선택되었습니다. 아래 저장 버튼을 눌러 적용하세요.', 'warning');
+    }
+
+    async function savePolicy() {
+      const btn = document.getElementById('savePolicyBtn');
+      const payload = {
+        autoApprove: {
+          research: document.getElementById('pol-research').checked,
+          plan: document.getElementById('pol-plan').checked,
+          design: document.getElementById('pol-design').checked,
+          edit: document.getElementById('pol-edit').checked,
+          upload: document.getElementById('pol-upload').checked
+        },
+        notes: document.getElementById('pol-notes').value
+      };
+
+      btn.disabled = true;
+      btn.textContent = '저장 중...';
+      try {
+        await apiFetch('/api/policy', { method: 'PUT', json: payload });
+        policyData = payload;
+        playBeep('success');
+        showToast('위임 규칙과 공통 지침이 저장되었습니다!', 'success');
+      } catch (err) {
+        if (!(err instanceof AuthError)) {
+          showToast(`위임 규칙 저장 실패: ${err.message}`, 'error');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '위임 규칙 저장하기';
+      }
+    }
+
+    // =========================================================================
+    // 11. NAVIGATION, DELEGATED EVENTS, MODALS & TOASTS
+    // =========================================================================
+    function switchMainTab(tab) {
+      currentMainTab = tab;
+      ['feed', 'media', 'policy'].forEach(t => {
+        document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`mainTab-${t}`);
+        btn.className = t === tab
+          ? 'py-2.5 px-2 rounded-xl text-xs sm:text-sm font-black bg-gradient-to-r from-cyan-500 to-emerald-500 text-navy-950 shadow transition flex items-center justify-center gap-1.5'
+          : 'py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold text-slate-300 hover:bg-navy-800 transition flex items-center justify-center gap-1.5';
+      });
+      if (tab === 'media') loadMediaLibrary(currentMediaFolder, false);
+      if (tab === 'policy') loadPolicy(false);
+      lucide.createIcons();
+    }
+
+    function scrollToOwnerConfirms() {
+      const sec = document.getElementById('ownerConfirmSection');
+      if (!sec.classList.contains('hidden')) {
+        sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        showToast('현재 묘캣님 컨펌 대기 항목이 없습니다.', 'info');
+      }
+    }
+
+    function openModal(id) {
+      const m = document.getElementById(id);
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+      lucide.createIcons();
+    }
+
+    function closeModal(id) {
+      const m = document.getElementById(id);
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    function copyTextToClipboard(text, successMsg) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text)
+          .then(() => showToast(successMsg, 'success'))
+          .catch(() => fallbackCopy(text, successMsg));
+      } else {
+        fallbackCopy(text, successMsg);
+      }
+    }
+
+    function fallbackCopy(text, successMsg) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); showToast(successMsg, 'success'); }
+      catch { showToast('복사에 실패했습니다.', 'error'); }
+      document.body.removeChild(ta);
+    }
+
+    function showToast(msg, type = 'info') {
+      const box = document.getElementById('toastContainer');
+      const styles = {
+        success: 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200',
+        warning: 'bg-amber-950/95 border-amber-500/60 text-amber-200',
+        error:   'bg-rose-950/95 border-rose-500/60 text-rose-200',
+        info:    'bg-navy-900/95 border-cyan-500/60 text-cyan-200'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-xs font-bold backdrop-blur-md transition-all duration-300 ${styles[type] || styles.info}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => {
+        el.classList.add('opacity-0', 'translate-x-4');
+        setTimeout(() => el.remove(), 300);
+      }, 3200);
+    }
+
+    // Delegated click & input handlers (prevents inline JS quote injection)
+    document.addEventListener('click', (e) => {
+      const quickUpload = e.target.closest('[data-quick-upload]');
+      if (quickUpload) {
+        e.stopPropagation();
+        triggerCardImageUpload(quickUpload.getAttribute('data-quick-upload'));
+        return;
+      }
+
+      const agentCard = e.target.closest('[data-agent-card]');
+      if (agentCard) {
+        openAgentModal(agentCard.getAttribute('data-agent-card'));
+        return;
+      }
+
+      const decisionBtn = e.target.closest('.decision-btn');
+      if (decisionBtn) {
+        submitDecision(
+          decisionBtn.getAttribute('data-item-id'),
+          decisionBtn.getAttribute('data-decision'),
+          decisionBtn
+        );
+        return;
+      }
+
+      const lightboxEl = e.target.closest('.lightbox-trigger');
+      if (lightboxEl) {
+        openLightbox(
+          lightboxEl.getAttribute('data-lightbox-url'),
+          lightboxEl.getAttribute('data-lightbox-name')
+        );
+        return;
+      }
+
+      const docBtn = e.target.closest('.doc-open-btn');
+      if (docBtn) {
+        openDocModal(
+          docBtn.getAttribute('data-doc-url'),
+          docBtn.getAttribute('data-doc-name')
+        );
+        return;
+      }
+
+      const expandBtn = e.target.closest('[data-toggle-expand]');
+      if (expandBtn) {
+        const id = expandBtn.getAttribute('data-toggle-expand');
+        if (expandedFeedIds.has(id)) expandedFeedIds.delete(id);
+        else expandedFeedIds.add(id);
+        renderFeedList();
+        return;
+      }
+
+      const folderBtn = e.target.closest('.media-folder-btn');
+      if (folderBtn) {
+        const folder = folderBtn.getAttribute('data-media-folder');
+        loadMediaLibrary(folder, false);
+        return;
+      }
+
+      const copyLanBtn = e.target.closest('.copy-lan-btn');
+      if (copyLanBtn) {
+        copyTextToClipboard(copyLanBtn.getAttribute('data-copy-url'), '접속 주소가 클립보드에 복사되었습니다!');
+      }
+    });
+
+    document.addEventListener('input', (e) => {
+      if (e.target.classList && e.target.classList.contains('feedback-input')) {
+        const id = e.target.getAttribute('data-feedback-input');
+        if (id) draftFeedback[id] = e.target.value;
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        ['lightboxModal', 'docModal', 'agentModal', 'serverModal', 'uploadWarnModal'].forEach(closeModal);
+      }
+    });
+
+    // =========================================================================
+    // 12. POLLING LOOP & INITIALIZATION
+    // =========================================================================
+    async function pollNow(manual = false) {
+      if (pollInFlight) return;
+      if (!manual && !document.getElementById('tokenModal').classList.contains('hidden')) return;
+      pollInFlight = true;
+      try {
+        await Promise.all([
+          pollFeed(false),
+          loadAgents(true),
+          checkHealth()
+        ]);
+        if (manual) showToast('최신 상태로 업데이트했습니다.', 'info');
+      } finally {
+        pollInFlight = false;
+      }
+    }
+
+    function startPolling() {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(() => {
+        if (document.visibilityState === 'hidden') return;
+        pollNow(false);
+      }, POLL_INTERVAL_MS);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        pollNow(false);
+      }
+    });
+
+    async function initialDataLoad() {
+      await Promise.all([
+        loadAgents(false),
+        pollFeed(true),
+        loadPolicy(true)
+      ]);
+      startPolling();
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      initAuthAndCleanup();
+      updateSoundUI();
+      updateNotificationButtonUI();
+      switchMainTab('feed');
+      setFeedFilter('all');
+      registerServiceWorker();
+
+      const healthy = await checkHealth();
+      if (healthy) {
+        await initialDataLoad();
+      } else {
+        // Keep polling gently so if backend starts later, UI auto-recovers
+        startPolling();
+      }
+    });
+  </script>
+</body>
+</html>

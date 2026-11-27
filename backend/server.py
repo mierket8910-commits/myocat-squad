@@ -1,0 +1,1503 @@
+"""
+묘캣 AI 스쿼드 백엔드 v4 (FastAPI) — PC 로컬 실행 + Render 클라우드 배포 겸용
+
+화면과의 약속은 프로젝트 폴더의 API_규격_v3.md 에 있습니다.
+
+  - 비서 7명(+ 커스텀 영입 비서): 총괄이 · 기획이 · 편집이 · 검수이 · 디잔이 · 검색이 · 올림이
+  - 지시(채팅/음성) → 총괄이가 필요한 비서를 골라 순서대로 일을 시키고,
+    검수이가 검사한 뒤, 위임 규칙에 맞으면 총괄이가 대신 승인 / 아니면 묘캣님께 컨펌 요청
+  - 비서별 모델 분기: models.toml (light = Haiku/Flash, heavy = Sonnet/Pro)
+  - 저장소: SUPABASE_URL 이 있으면 Supabase(DB + Storage), 없으면 이 PC 의 data/·media/ 폴더
+  - 편집이 PC 워커(worker/editor_worker.py)가 EDIT_PENDING 작업을 가져가 미리보기 영상을 만들어 올린다
+  - 잠금: MYOCAT_PIN (클라우드에서는 필수). 헤더 X-Myocat-Pin 또는 Authorization: Bearer <PIN>
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import re
+import secrets
+import socket
+import time
+import tomllib
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+import anthropic
+import httpx
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+
+from store import LocalStore, SupabaseStore, guess_mime, media_type
+
+BASE_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = BASE_DIR.parent
+DASHBOARD_FILE = PROJECT_DIR / "ai_v2_0.html"
+WEB_DIR = PROJECT_DIR / "web"
+
+load_dotenv(BASE_DIR / ".env")
+
+KST = timezone(timedelta(hours=9))
+
+
+def env(name: str, default: str = "") -> str:
+    return (os.getenv(name) or default).strip()
+
+
+def env_bool(name: str, default: str = "false") -> bool:
+    return env(name, default).lower() in ("1", "true", "yes", "on")
+
+
+DATA_DIR = Path(env("DATA_DIR") or (BASE_DIR / "data"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+AI_PROVIDER = env("AI_PROVIDER", "claude").lower()          # claude | gemini
+ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY")
+GEMINI_API_KEY = env("GEMINI_API_KEY")
+GEMINI_IMAGE_MODEL = env("GEMINI_IMAGE_MODEL")              # 비우면 디잔이는 썸네일 '시안 설명'만 작성
+ENABLE_WEB_SEARCH = env_bool("ENABLE_WEB_SEARCH", "true")
+ALLOW_LAN = env_bool("ALLOW_LAN", "false")                  # true 면 같은 와이파이의 폰/태블릿에서 접속 가능
+NTFY_TOPIC = env("NTFY_TOPIC")                              # 폰 푸시 알림용 ntfy 주제 이름 (선택)
+NTFY_SERVER = env("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+PUBLIC_URL = env("PUBLIC_URL") or env("RENDER_EXTERNAL_URL")  # 알림을 눌렀을 때 열 주소
+MEDIA_DIR = Path(env("MEDIA_DIR") or (PROJECT_DIR / "media")).resolve()
+SOURCE_DIRS = [Path(p.strip()) for p in env("SOURCE_DIRS").split(";") if p.strip()]  # 편집이가 참고할 소스 폴더들
+
+SUPABASE_URL = env("SUPABASE_URL")
+SUPABASE_SERVICE_KEY = env("SUPABASE_SERVICE_KEY")
+SUPABASE_BUCKET = env("SUPABASE_BUCKET", "myocat-media")
+IS_CLOUD = bool(env("RENDER")) or bool(SUPABASE_URL)        # Render 는 RENDER=true 를 자동으로 넣어 준다
+MIN_PIN_LEN = 6
+
+# ---------------------------------------------------------------------------
+# 모델 분기 설정 (models.toml)
+# ---------------------------------------------------------------------------
+def load_models() -> dict[str, Any]:
+    cfg: dict[str, Any] = {}
+    path = Path(env("MODEL_CONFIG") or (BASE_DIR / "models.toml"))
+    try:
+        cfg = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        print(f"[모델 설정] {path.name} 이 없어 기본값을 씁니다.")
+    except tomllib.TOMLDecodeError as e:
+        print(f"[모델 설정] {path.name} 형식 오류 → 기본값을 씁니다: {e}")
+    models = {
+        "claude": {"light": "claude-haiku-5-5", "heavy": "claude-sonnet-5-5", **cfg.get("claude", {})},
+        "gemini": {"light": "gemini-flash-latest", "heavy": "gemini-pro-latest", **cfg.get("gemini", {})},
+        "effort": {"light": "low", "heavy": "medium", **cfg.get("effort", {})},
+        "agents": {str(k): str(v) for k, v in (cfg.get("agents") or {}).items()},
+    }
+    # 환경변수로 덮어쓰기 (Render 화면에서 파일 수정 없이 바꿀 때)
+    for tier in ("light", "heavy"):
+        models["claude"][tier] = env(f"CLAUDE_MODEL_{tier.upper()}", models["claude"][tier])
+        models["gemini"][tier] = env(f"GEMINI_MODEL_{tier.upper()}", models["gemini"][tier])
+        models["effort"][tier] = env(f"CLAUDE_EFFORT_{tier.upper()}", models["effort"][tier])
+    return models
+
+
+MODELS = load_models()
+
+# ---------------------------------------------------------------------------
+# 잠금 PIN / 토큰
+# ---------------------------------------------------------------------------
+def load_secret() -> str:
+    """MYOCAT_PIN 이 있으면 그것을 쓴다. 없으면 예전 SQUAD_TOKEN (LAN 모드에서 자동 생성)."""
+    pin = env("MYOCAT_PIN")
+    if pin:
+        return pin
+    token = env("SQUAD_TOKEN")
+    if token or not ALLOW_LAN or IS_CLOUD:
+        return token
+    path = DATA_DIR / "lan_token.txt"
+    if path.exists() and path.read_text(encoding="utf-8").strip():
+        return path.read_text(encoding="utf-8").strip()
+    token = secrets.token_urlsafe(18)
+    path.write_text(token, encoding="utf-8")
+    return token
+
+
+SECRET = load_secret()
+SECRET_TOO_WEAK = IS_CLOUD and len(SECRET) < MIN_PIN_LEN    # 클라우드에서 PIN 이 없거나 짧으면 아예 잠근다
+
+# ---------------------------------------------------------------------------
+# 비서 7명 기본값
+# ---------------------------------------------------------------------------
+BASE_ORDER = ["chonggwal", "gihwek", "pyeonjip", "geomsu", "dijan", "geomsaek", "ollim"]
+
+DEFAULT_AGENTS: dict[str, dict[str, Any]] = {
+    "chonggwal": {
+        "name": "총괄이", "role": "주장 · 총괄", "position": "CMF", "ovr": 90,
+        "systemPrompt": (
+            "너는 묘캣 AI 스쿼드의 주장 총괄이다. 기획이·편집이·검수이·디잔이·검색이·올림이가 하는 일을 모두 알고, "
+            "묘캣님의 지시를 받으면 꼭 필요한 비서만 골라 순서대로 일을 맡긴다. 묘캣님이 위임한 종류는 네가 판단해 승인하고, "
+            "중요한 것만 묘캣님께 짧고 분명하게 컨펌을 요청한다. 비서들의 능력이 계속 오르도록 피드백을 정리한다."
+        ),
+    },
+    "gihwek": {
+        "name": "기획이", "role": "콘텐츠 · 채널 전략", "position": "AMF", "ovr": 86,
+        "systemPrompt": (
+            "너는 이풋볼 묘캣 채널의 전략 기획자 기획이다. 검색이 자료와 채널 상황을 근거로 조회수와 구독이 늘어나는 "
+            "콘텐츠 기획안, 제목, 초반 5초 후킹, 채널 성장 아이디어를 창의적이면서 논리적으로 만든다. "
+            "편집이·디잔이가 참고할 트렌드 편집/디자인 벤치마킹 포인트도 함께 제안한다."
+        ),
+    },
+    "pyeonjip": {
+        "name": "편집이", "role": "영상 편집", "position": "CF", "ovr": 84,
+        "systemPrompt": (
+            "너는 묘캣 채널의 영상 편집자 편집이다. 게임컴·송출컴에 있는 녹화본, 뮤팟 소스, 저장된 소스를 최대한 활용해 "
+            "바로 작업할 수 있는 편집 지시서(컷 구간, 자막, 효과, BGM, 전환, 길이)를 만든다. 매번 같은 방식이 아니라 "
+            "기획이가 준 트렌드 편집 방식을 반영해 점점 실력을 올린다. 필요하면 검색이에게 무료 소스를 요청한다."
+        ),
+    },
+    "geomsu": {
+        "name": "검수이", "role": "품질 검수", "position": "CB", "ovr": 85,
+        "systemPrompt": (
+            "너는 묘캣 채널의 품질 검수자 검수이다. 편집이·디잔이·기획이·올림이의 결과물이 일반 시청자 눈높이에서 "
+            "수준이 낮거나 이해하기 어려우면 다시 만들라고 한다. 묘캣님이 과거에 승인/반려한 기준으로 '묘캣님이 직접 보면 "
+            "승인할지'를 예측한다. 애매하면 총괄이에게 넘긴다."
+        ),
+    },
+    "dijan": {
+        "name": "디잔이", "role": "썸네일 · 디자인", "position": "RWF", "ovr": 83,
+        "systemPrompt": (
+            "너는 묘캣 채널의 디자이너 디잔이다. 유튜브 썸네일과 영상 속 그래픽·폰트·배치를 깔끔하고 눈에 확 들어오게 만든다. "
+            "편집이의 작업을 보며 썸네일을 미리 준비하고, 편집이의 폰트나 그래픽이 별로면 구체적으로 고칠 점을 말한다."
+        ),
+    },
+    "geomsaek": {
+        "name": "검색이", "role": "정보 수집", "position": "LWF", "ovr": 87,
+        "systemPrompt": (
+            "너는 이풋볼 세계 정보 수집가 검색이다. 공식 공지, 패치노트, 해외 커뮤니티, 루머까지 사소한 것도 모아 정리하고, "
+            "다른 비서가 필요하다는 무료 소스·레퍼런스를 찾아 준다. 유료 결제가 필요한 것은 제외하고, 꼭 필요하면 총괄이에게 묻는다. "
+            "출처를 적고 루머는 루머라고 표시한다."
+        ),
+    },
+    "ollim": {
+        "name": "올림이", "role": "업로드 · 배포", "position": "GK", "ovr": 82,
+        "systemPrompt": (
+            "너는 묘캣 채널의 배포 담당 올림이다. 총괄이가 승인한 콘텐츠를 유튜브·티스토리·틱톡·인스타 등 채널별로 "
+            "반응이 가장 좋도록 제목, 설명, 해시태그, 업로드 시간을 맞춰 준비한다. 마침표 역할이라 신중하고, 총괄이와 긴밀히 소통한다."
+        ),
+    },
+}
+
+# 비서 → 결과물 종류 (위임 규칙 카테고리와 같다)
+AGENT_KIND = {
+    "geomsaek": "research", "gihwek": "plan", "dijan": "design",
+    "pyeonjip": "edit", "ollim": "upload", "geomsu": "review", "chonggwal": "report",
+}
+KIND_LABEL = {"research": "조사", "plan": "기획안", "design": "디자인", "edit": "편집", "upload": "업로드"}
+KIND_RANK = ["research", "plan", "design", "edit", "upload"]   # 뒤로 갈수록 중요
+MAX_CUSTOM_AGENTS = 8
+
+
+def common_rules() -> str:
+    today = datetime.now(KST).strftime("%Y년 %m월 %d일")
+    return (
+        "\n\n[공통 규칙]\n"
+        "- 너는 이풋볼(eFootball) 유튜브 채널 '묘캣'의 AI 비서다. 묘캣님을 '묘캣님'이라고 부른다.\n"
+        f"- 오늘 날짜는 {today}(한국 시간)이다. 최신 패치·이벤트·가격처럼 바뀌는 정보는 이 날짜 기준으로 판단한다.\n"
+        "- 항상 한국어로, 모바일에서 읽기 쉽게 짧은 문단과 글머리표로 답한다.\n"
+        "- 마크다운 표나 HTML은 쓰지 않는다. 굵게(**)도 쓰지 않는다.\n"
+        "- 확인되지 않은 정보는 '미확인'이라고 분명히 표시한다."
+    )
+
+
+# ---------------------------------------------------------------------------
+# 저장소 (메모리에 들고 있고, 바뀔 때마다 STORE 에 기록)
+# ---------------------------------------------------------------------------
+if SUPABASE_URL and SUPABASE_SERVICE_KEY:
+    STORE: LocalStore | SupabaseStore = SupabaseStore(SUPABASE_URL, SUPABASE_SERVICE_KEY, SUPABASE_BUCKET)
+else:
+    if IS_CLOUD:
+        print("[경고] 클라우드인데 SUPABASE_URL / SUPABASE_SERVICE_KEY 가 없습니다. 서버를 다시 시작하면 데이터가 사라집니다.")
+    STORE = LocalStore(DATA_DIR, MEDIA_DIR)
+
+_STATE = STORE.load_all()
+
+DEFAULT_POLICY: dict[str, Any] = {
+    "autoApprove": {"research": True, "plan": False, "design": False, "edit": False, "upload": False},
+    "notes": "",
+}
+AGENT_KEEP = ("name", "role", "position", "ovr", "systemPrompt", "imageUrl", "kind", "tier", "custom", "sort")
+
+
+def now_iso() -> str:
+    return datetime.now(KST).isoformat(timespec="seconds")
+
+
+def load_agents(saved: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    agents: dict[str, dict[str, Any]] = {}
+    for i, aid in enumerate(BASE_ORDER):
+        stored = {k: v for k, v in (saved.get(aid) or {}).items() if k in AGENT_KEEP}
+        merged = {**DEFAULT_AGENTS[aid], "imageUrl": "", "kind": AGENT_KIND[aid], "tier": "", "sort": i, **stored}
+        merged.update({"id": aid, "custom": False, "kind": AGENT_KIND[aid], "status": "idle", "currentTask": ""})
+        agents[aid] = merged
+    for aid, s in saved.items():
+        if aid in agents or not (s or {}).get("custom"):
+            continue
+        stored = {k: v for k, v in s.items() if k in AGENT_KEEP}
+        agents[aid] = {"name": aid, "role": "영입 비서", "position": "SUB", "ovr": 75, "systemPrompt": "",
+                       "imageUrl": "", "kind": "plan", "tier": "", "sort": 100, **stored,
+                       "id": aid, "custom": True, "status": "idle", "currentTask": ""}
+    return agents
+
+
+AGENTS = load_agents(_STATE["agents"] or {})
+
+
+def agent_order() -> list[str]:
+    return sorted(AGENTS, key=lambda a: (int(AGENTS[a].get("sort") or 0), a))
+
+
+def kind_of(agent_id: str) -> str:
+    return AGENT_KIND.get(agent_id) or str(AGENTS.get(agent_id, {}).get("kind") or "plan")
+
+
+def save_agents() -> None:
+    STORE.write("agents", {aid: {k: a[k] for k in AGENT_KEEP if k in a} for aid, a in AGENTS.items()})
+
+
+def load_policy(saved: dict[str, Any]) -> dict[str, Any]:
+    auto = {**DEFAULT_POLICY["autoApprove"], **(saved.get("autoApprove") or {})}
+    return {"autoApprove": {k: bool(auto.get(k)) for k in KIND_RANK}, "notes": str(saved.get("notes") or "")}
+
+
+POLICY = load_policy(_STATE["policy"] or {})
+DECISIONS: list[dict[str, Any]] = list(_STATE["decisions"])
+KV: dict[str, Any] = dict(_STATE["kv"] or {})
+EDIT_JOBS: dict[str, dict[str, Any]] = {j["id"]: j for j in _STATE["edit_jobs"]}
+
+
+def recent_decisions(limit: int = 12) -> list[dict[str, Any]]:
+    return DECISIONS[-limit:]
+
+
+def add_decision(record: dict[str, Any]) -> None:
+    DECISIONS.append(record)
+    del DECISIONS[:-300]
+    STORE.write("decision", record)
+
+
+def learned_rules_block() -> str:
+    reasons = [str(d["feedback"]) for d in recent_decisions(30)
+               if d.get("decision") == "rejected" and d.get("feedback")][-8:]
+    block = ""
+    if POLICY["notes"].strip():
+        block += f"\n\n[묘캣님이 정해 둔 기준]\n{POLICY['notes'].strip()}"
+    if reasons:
+        block += "\n\n[묘캣님이 과거에 반려하며 남긴 기준 — 반드시 지킬 것]\n" + "\n".join(f"- {r}" for r in reasons)
+    return block
+
+
+# ---- 피드 ----
+FEED: dict[str, dict[str, Any]] = {}
+SEQ = 0
+for _item in _STATE["feed"]:
+    FEED[_item["id"]] = _item
+    SEQ = max(SEQ, int(_item.get("seq", 0)))
+del _STATE
+
+
+def put_item(item: dict[str, Any]) -> dict[str, Any]:
+    """새 항목 추가 또는 같은 id 갱신. 갱신될 때마다 새 seq 를 받는다."""
+    global SEQ
+    SEQ += 1
+    item["seq"] = SEQ
+    FEED[item["id"]] = item
+    STORE.write("feed", item)
+    return item
+
+
+def new_item(job_id: str, frm: str, to: str, kind: str, title: str, text: str = "",
+             media: list[dict[str, str]] | None = None, confirm: dict[str, Any] | None = None,
+             extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    item = {
+        "id": f"f_{int(time.time() * 1000)}_{secrets.token_hex(3)}",
+        "jobId": job_id, "time": now_iso(), "from": frm, "to": to, "kind": kind,
+        "title": title, "text": text, "media": media or [], "confirm": confirm,
+    }
+    if extra:
+        item["_meta"] = extra   # 서버 내부용(다음 단계 진행 정보). 화면에는 보내지 않음
+    put_item(item)
+    if confirm and confirm.get("level") == "owner" and confirm.get("state") == "pending":
+        asyncio.get_running_loop().create_task(notify_owner(item))
+    return item
+
+
+def pending_owner_count() -> int:
+    return sum(1 for i in FEED.values()
+               if (i.get("confirm") or {}).get("level") == "owner" and i["confirm"].get("state") == "pending")
+
+
+def set_status(agent_id: str, status: str, task: str = "") -> None:
+    if agent_id in AGENTS:
+        AGENTS[agent_id]["status"] = status
+        AGENTS[agent_id]["currentTask"] = task[:80]
+
+
+def agent_name(agent_id: str) -> str:
+    return AGENTS.get(agent_id, {}).get("name", agent_id)
+
+
+# ---------------------------------------------------------------------------
+# 알림 (ntfy)
+# ---------------------------------------------------------------------------
+async def notify_owner(item: dict[str, Any]) -> None:
+    if not NTFY_TOPIC:
+        return
+    headers = {"Title": f"[묘캣 스쿼드] 컨펌 필요 - {agent_name(item['from'])}".encode("utf-8"),
+               "Priority": "high", "Tags": "soccer"}
+    if PUBLIC_URL:
+        headers["Click"] = PUBLIC_URL
+    body = (item["title"] + "\n" + item["text"][:200]).encode("utf-8")
+    try:
+        async with httpx.AsyncClient(timeout=10) as http:
+            await http.post(f"{NTFY_SERVER}/{NTFY_TOPIC}", content=body, headers=headers)
+    except Exception as e:  # 알림 실패가 작업을 멈추게 하지 않는다
+        print(f"[알림 실패] {e}")
+
+
+# ---------------------------------------------------------------------------
+# AI 호출 (Claude / Gemini) — 비서별 light/heavy 모델 분기
+# ---------------------------------------------------------------------------
+def tier_of(agent_id: str) -> str:
+    a = AGENTS.get(agent_id, {})
+    tier = str(a.get("tier") or MODELS["agents"].get(agent_id)
+               or (MODELS["agents"].get("custom") if a.get("custom") else "") or "heavy")
+    return tier if tier in ("light", "heavy") else "heavy"
+
+
+def model_for(agent_id: str) -> str:
+    return MODELS["gemini" if AI_PROVIDER == "gemini" else "claude"][tier_of(agent_id)]
+
+
+_claude_client: anthropic.AsyncAnthropic | None = None
+
+
+def claude_client() -> anthropic.AsyncAnthropic:
+    global _claude_client
+    if _claude_client is None:
+        if not ANTHROPIC_API_KEY:
+            raise RuntimeError("ANTHROPIC_API_KEY 가 설정되어 있지 않습니다 (.env 또는 Render Environment).")
+        _claude_client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
+    return _claude_client
+
+
+async def call_claude(system: str, user: str, web_search: bool, model: str, effort: str) -> str:
+    client = claude_client()
+    is_haiku = "haiku" in model
+    tools: list[dict[str, Any]] = []
+    if web_search:
+        # Haiku 는 기본 웹 검색 도구, Sonnet/Opus 는 결과를 걸러 주는 최신 도구
+        tools.append({"type": "web_search_20250305" if is_haiku else "web_search_20260209",
+                      "name": "web_search", "max_uses": 5})
+
+    messages: list[dict[str, Any]] = [{"role": "user", "content": user}]
+    texts: list[str] = []
+    for _ in range(4):
+        kwargs: dict[str, Any] = dict(model=model, max_tokens=16000, system=system, messages=messages,
+                                      output_config={"effort": effort})
+        if tools:
+            kwargs["tools"] = tools
+        if not is_haiku:   # Haiku 에는 서버 측 대체 모델(fallback)이 없다
+            kwargs["betas"] = ["server-side-fallback-2026-07-01"]
+            kwargs["extra_body"] = {"fallbacks": "default"}
+        response = await client.beta.messages.create(**kwargs)
+        texts.extend(b.text for b in response.content if b.type == "text")
+        if response.stop_reason == "pause_turn":
+            messages.append({"role": "assistant", "content": response.content})
+            continue
+        if response.stop_reason == "refusal":
+            texts.append("\n(안전 정책으로 이 요청 일부를 처리하지 못했습니다. 표현을 바꿔 다시 지시해 주세요.)")
+        break
+    return "".join(texts).strip() or "(응답이 비어 있습니다)"
+
+
+async def call_gemini(system: str, user: str, web_search: bool, model: str) -> str:
+    if not GEMINI_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY 가 설정되어 있지 않습니다 (.env 또는 Render Environment).")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    body: dict[str, Any] = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+    }
+    if web_search:
+        body["tools"] = [{"google_search": {}}]
+    async with httpx.AsyncClient(timeout=180) as http:
+        res = await http.post(url, json=body, headers={"x-goog-api-key": GEMINI_API_KEY})
+    data = res.json()
+    if res.status_code != 200:
+        raise RuntimeError(data.get("error", {}).get("message", f"HTTP {res.status_code}"))
+    parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+    return "".join(p.get("text", "") for p in parts).strip() or "(응답이 비어 있습니다)"
+
+
+async def ask(agent_id: str, system: str, user: str, web_search: bool = False) -> str:
+    system = system + common_rules() + learned_rules_block()
+    model = model_for(agent_id)
+    search = web_search and ENABLE_WEB_SEARCH
+    if AI_PROVIDER == "gemini":
+        return await call_gemini(system, user, search, model)
+    return await call_claude(system, user, search, model, MODELS["effort"][tier_of(agent_id)])
+
+
+async def gemini_image(prompt: str) -> tuple[bytes | None, str]:
+    """GEMINI_IMAGE_MODEL 이 설정돼 있으면 썸네일 시안 이미지를 실제로 만든다.
+    (이미지 바이트, 실패 이유) 를 돌려준다. 성공하면 실패 이유는 빈 문자열."""
+    if not (GEMINI_IMAGE_MODEL and GEMINI_API_KEY):
+        return None, "이미지 생성이 설정되어 있지 않습니다 (GEMINI_API_KEY, GEMINI_IMAGE_MODEL)."
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_IMAGE_MODEL}:generateContent"
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}}
+    try:
+        async with httpx.AsyncClient(timeout=180) as http:
+            res = await http.post(url, json=body, headers={"x-goog-api-key": GEMINI_API_KEY})
+        if res.status_code != 200:
+            print(f"[이미지 생성 실패] HTTP {res.status_code}: {res.text[:300]}")
+            if res.status_code == 429 and "free_tier" in res.text:
+                return None, "구글 무료 요금제에서는 이미지 모델을 쓸 수 없습니다. Google AI Studio 에서 결제(유료 등급)를 켜면 됩니다."
+            if res.status_code == 429:
+                return None, "구글 이미지 생성 사용량 한도에 걸렸습니다. 잠시 후 다시 시도하세요."
+            if res.status_code in (400, 403):
+                return None, f"구글 이미지 생성이 거절되었습니다 (HTTP {res.status_code}). Gemini 키와 모델 이름을 확인하세요."
+            return None, f"구글 이미지 생성 오류 (HTTP {res.status_code})."
+        for part in (res.json().get("candidates") or [{}])[0].get("content", {}).get("parts", []):
+            inline = part.get("inlineData") or part.get("inline_data")
+            if inline and inline.get("data"):
+                return base64.b64decode(inline["data"]), ""
+        return None, "구글이 이미지를 돌려주지 않았습니다 (안전 정책 등). 시안 문구를 바꿔 다시 시도하세요."
+    except Exception as e:
+        print(f"[이미지 생성 실패] {e}")
+        return None, f"이미지 생성 중 연결 오류: {e.__class__.__name__}"
+
+
+def parse_json_object(text: str) -> dict[str, Any]:
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        return {}
+    try:
+        value = json.loads(match.group(0))
+        return value if isinstance(value, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# 결과물 저장 / 미디어
+# ---------------------------------------------------------------------------
+def media_url(rel: str) -> str:
+    return f"/media/{rel.strip('/')}"
+
+
+def safe_name(name: str) -> str:
+    name = Path(name or "file").name
+    return re.sub(r'[\\/:*?"<>|#%&{}$!\'@+`=\s]+', "_", name)[:120] or "file"
+
+
+def stamp() -> str:
+    return datetime.now(KST).strftime("%Y%m%d_%H%M%S")
+
+
+async def save_doc(job_id: str, agent_id: str, title: str, text: str) -> dict[str, str]:
+    rel = f"outputs/{stamp()}_{safe_name(agent_name(agent_id))}_{job_id[-6:]}.md"
+    await STORE.put_file(rel, f"# {title}\n\n{text}\n".encode("utf-8"), "text/markdown; charset=utf-8")
+    return {"type": "doc", "url": media_url(rel), "name": Path(rel).name}
+
+
+def source_listing(limit: int = 80) -> str:
+    """편집이가 참고할 소스 파일 이름 목록 (PC 워커가 보내 준 목록 + 이 PC 의 SOURCE_DIRS)."""
+    names: list[str] = [str(n) for n in (KV.get("worker_sources") or {}).get("files", [])][:limit]
+    if isinstance(STORE, LocalStore):
+        for folder in [MEDIA_DIR / "sources", *SOURCE_DIRS]:
+            if not folder.is_dir():
+                continue
+            try:
+                for p in sorted(folder.rglob("*"), key=lambda x: x.stat().st_mtime, reverse=True):
+                    name = f"{p.parent.name}/{p.name}"
+                    if p.is_file() and media_type(p.name) in ("video", "image", "audio") and name not in names:
+                        names.append(name)
+                    if len(names) >= limit:
+                        break
+            except OSError:
+                continue
+    return "\n".join(f"- {n}" for n in names[:limit]) or "(등록된 소스가 없음 — PC 편집이 워커를 켜면 녹화본 목록이 올라옵니다)"
+
+
+# ---------------------------------------------------------------------------
+# 편집 작업 (PC 워커가 처리) — EDIT_PENDING → EDITING → CONFIRM_PENDING → APPROVED / REJECTED
+# ---------------------------------------------------------------------------
+EDIT_STATUSES = ("EDIT_PENDING", "EDITING", "CONFIRM_PENDING", "APPROVED", "REJECTED", "FAILED", "CANCELLED")
+EDIT_STATUS_LABEL = {"EDIT_PENDING": "편집 대기", "EDITING": "편집 중", "CONFIRM_PENDING": "컨펌 대기",
+                     "APPROVED": "승인", "REJECTED": "반려", "FAILED": "실패", "CANCELLED": "취소"}
+WORKER_SEEN: dict[str, Any] = {"time": 0.0, "name": ""}
+STALE_EDITING_SECONDS = 2 * 3600
+
+
+def split_edit_json(text: str) -> tuple[str, list[dict[str, Any]], str]:
+    """편집이 결과에서 맨 끝 'EDIT_JSON: {...}' 를 떼어 (사람이 읽을 본문, 컷 목록, 영상 제목) 으로 나눈다."""
+    pos = text.rfind("EDIT_JSON:")
+    if pos < 0:
+        return text, [], ""
+    body, raw = text[:pos].rstrip(), text[pos + len("EDIT_JSON:"):]
+    data = parse_json_object(raw)
+    clips = []
+    for c in data.get("clips") or []:
+        if isinstance(c, dict) and c.get("file"):
+            clips.append({"file": str(c["file"])[:300], "start": str(c.get("start") or "0"),
+                          "end": str(c.get("end") or ""), "caption": str(c.get("caption") or "")[:200]})
+    return body, clips[:40], str(data.get("title") or "")[:100]
+
+
+def worker_online() -> bool:
+    return time.time() - WORKER_SEEN["time"] < 120
+
+
+def save_edit_job(job: dict[str, Any]) -> None:
+    job["updatedAt"] = now_iso()
+    EDIT_JOBS[job["id"]] = job
+    STORE.write("edit_job", job)
+
+
+def create_edit_job(job_id: str, command: str, edit_text: str) -> dict[str, Any] | None:
+    body, clips, title = split_edit_json(edit_text)
+    if not clips:
+        new_item(job_id, "pyeonjip", "owner", "status", "편집 미리보기 작업을 만들지 못했습니다",
+                 "편집 지시서에 컷 목록(EDIT_JSON)이 없어 PC 워커에 맡기지 않았습니다. 지시서를 보고 직접 편집하거나, "
+                 "편집이에게 '소스 목록에 있는 파일 이름으로 컷 목록을 다시 써 줘'라고 지시해 주세요.")
+        return None
+    job = {"id": f"e_{int(time.time())}_{secrets.token_hex(3)}", "jobId": job_id, "status": "EDIT_PENDING",
+           "command": command[:2000], "title": title, "instructions": body[:12000], "clips": clips, "result": {},
+           "error": "", "worker": "", "feedItemId": "", "createdAt": now_iso()}
+    save_edit_job(job)
+    where = ("PC 편집이 워커가 켜져 있어 30초 안에 시작합니다." if worker_online()
+             else "PC 편집이 워커가 꺼져 있습니다. PC를 켜면 자동으로 시작합니다.")
+    new_item(job_id, "pyeonjip", "owner", "status", f"편집 대기 (EDIT_PENDING): 컷 {len(clips)}개",
+             where + "\n\n" + "\n".join(f"- {c['file']} {c['start']}~{c['end']} {c['caption']}" for c in clips[:10]))
+    return job
+
+
+def cancel_edit_jobs(job_id: str) -> None:
+    for j in list(EDIT_JOBS.values()):
+        if j.get("jobId") == job_id and j["status"] == "EDIT_PENDING":
+            j["status"] = "CANCELLED"
+            save_edit_job(j)
+
+
+def public_edit_job(j: dict[str, Any]) -> dict[str, Any]:
+    return {k: j.get(k) for k in ("id", "jobId", "status", "command", "title", "instructions", "clips",
+                                  "result", "error", "worker", "feedItemId", "createdAt", "updatedAt")} \
+        | {"statusLabel": EDIT_STATUS_LABEL.get(j.get("status", ""), j.get("status", ""))}
+
+
+# ---------------------------------------------------------------------------
+# 스쿼드 파이프라인
+# ---------------------------------------------------------------------------
+JOBS: dict[str, asyncio.Task] = {}
+
+WORK_ORDER = ["geomsaek", "gihwek", "dijan", "pyeonjip"]   # 총괄이가 고른 비서는 이 순서로 일한다
+
+AGENT_TASK_HINT = {
+    "geomsaek": "조사 결과를 핵심 위주로 정리하고 출처(사이트 이름 또는 주소)를 적어라. 루머는 루머라고 표시해라.",
+    "gihwek": "바로 촬영·편집에 들어갈 수 있는 기획안을 써라. 제목 후보 3개, 초반 5초 후킹 멘트, 구성 순서, 썸네일 문구 아이디어, 참고할 트렌드 편집 방식을 포함해라.",
+    "dijan": "썸네일 시안을 2개 제안해라. 각 시안마다 큰 문구, 배치(왼쪽/오른쪽), 색 조합, 인물/카드 이미지 위치, 폰트 느낌을 구체적으로 적고, 마지막 줄에 'IMAGE_PROMPT:' 뒤에 1번 시안을 그리기 위한 영어 이미지 생성 프롬프트를 한 줄로 써라.",
+    "pyeonjip": (
+        "편집 지시서를 써라. 아래 소스 목록에서 실제 파일 이름을 골라 컷 구간(시작~끝), 자막 문구, 효과·전환, BGM, 총 길이를 순서대로 적어라. "
+        "디잔이에게 썸네일용으로 잡아 둘 장면도 알려 줘라.\n"
+        "맨 마지막 줄에는 PC 편집 프로그램이 읽을 컷 목록을 'EDIT_JSON:' 뒤에 한 줄 JSON 으로 써라. 형식:\n"
+        'EDIT_JSON: {"title": "영상 제목", "clips": [{"file": "소스 목록에 적힌 이름 그대로", "start": "00:01:05", '
+        '"end": "00:01:20", "caption": "자막 문구"}]}'
+    ),
+}
+
+
+def context_block(outputs: dict[str, str], limit: int = 3500) -> str:
+    return "\n\n".join(f"[{agent_name(aid)} 결과]\n{text[:limit]}" for aid, text in outputs.items())
+
+
+def selectable_agents() -> list[str]:
+    customs = [a for a in agent_order() if AGENTS[a].get("custom")]
+    return WORK_ORDER + customs
+
+
+async def run_agent(job_id: str, agent_id: str, task: str, command: str,
+                    outputs: dict[str, str], redo_note: str = "") -> dict[str, Any]:
+    """비서 한 명이 일하고 결과를 피드에 올린다. (컨펌 판단은 호출한 쪽에서)"""
+    set_status(agent_id, "working", task)
+    user = f"총괄이가 맡긴 일: {task}\n\n(원래 묘캣님 지시: {command})\n\n"
+    if outputs:
+        user += context_block(outputs) + "\n\n"
+    if agent_id == "pyeonjip":
+        user += f"[사용 가능한 소스 파일]\n{source_listing()}\n\n"
+    if redo_note:
+        user += f"[검수이가 다시 하라고 한 이유 — 반드시 고쳐라]\n{redo_note}\n\n"
+    user += AGENT_TASK_HINT.get(agent_id, "구체적인 실행 결과를 보고해라.")
+
+    text = await ask(agent_id, AGENTS[agent_id]["systemPrompt"], user,
+                     web_search=(agent_id == "geomsaek" or kind_of(agent_id) == "research"))
+    kind = kind_of(agent_id)
+    title = f"{KIND_LABEL.get(kind, '보고')}{' (수정본)' if redo_note else ''}: {task[:40]}"
+    media = [await save_doc(job_id, agent_id, title, text)]
+    shown = split_edit_json(text)[0] if agent_id == "pyeonjip" else text
+
+    if agent_id == "dijan":
+        m = re.search(r"IMAGE_PROMPT:\s*(.+)", text)
+        if m and GEMINI_IMAGE_MODEL and GEMINI_API_KEY:
+            data, fail = await gemini_image(m.group(1).strip() + ", YouTube thumbnail, 16:9, bold, high contrast")
+            if data:
+                rel = f"outputs/{stamp()}_썸네일시안_{job_id[-6:]}.png"
+                await STORE.put_file(rel, data, "image/png")
+                media.insert(0, {"type": "image", "url": media_url(rel), "name": Path(rel).name})
+            else:
+                shown += f"\n\n[썸네일 이미지 생성 실패] {fail}"
+
+    item = new_item(job_id, agent_id, "chonggwal", kind, title, shown, media)
+    set_status(agent_id, "idle")
+    return {"agent": agent_id, "text": text, "item": item}
+
+
+async def review(job_id: str, command: str, outputs: dict[str, str]) -> dict[str, Any]:
+    """검수이: 통과/재작업/애매 판단 + 묘캣님 승인 예측. 판단은 학습 로그(review_logs)에도 남긴다."""
+    set_status("geomsu", "working", "결과물 검수")
+    history = "\n".join(
+        f"- {str(d.get('time') or '')[:10]} {d.get('itemTitle', '')}: {'승인' if d.get('decision') == 'approved' else '반려'}"
+        + (f" (사유: {d['feedback']})" if d.get("feedback") else "")
+        for d in recent_decisions(15)
+    ) or "(아직 기록 없음)"
+    redo_choices = "/".join(a for a in outputs) or "없음"
+    raw = await ask(
+        "geomsu", AGENTS["geomsu"]["systemPrompt"],
+        f"묘캣님 지시: {command}\n\n{context_block(outputs)}\n\n"
+        f"[묘캣님의 최근 승인/반려 기록]\n{history}\n\n"
+        "위 결과물을 검수해라. 아래 JSON 한 개만 출력하고 다른 말은 쓰지 마라.\n"
+        '{"verdict": "pass 또는 redo 또는 ask", '
+        f'"redo_agent": "다시 해야 할 비서 id ({redo_choices} 중 하나, 없으면 빈 문자열)", '
+        '"reason": "판단 이유(구체적으로)", '
+        '"owner_would_approve": "yes 또는 no 또는 unsure", '
+        '"comment": "묘캣님께 한 줄 코멘트"}',
+    )
+    result = parse_json_object(raw)
+    verdict = str(result.get("verdict") or "ask").lower()
+    if verdict not in ("pass", "redo", "ask"):
+        verdict = "ask"
+    result["verdict"] = verdict
+    redo_agent = str(result.get("redo_agent") or "")
+    to = redo_agent if verdict == "redo" and redo_agent in AGENTS else "chonggwal"
+    label = {"pass": "통과", "redo": "다시 만들어 주세요", "ask": "애매함 — 총괄이 판단 요청"}[verdict]
+    new_item(job_id, "geomsu", to, "review", f"검수 결과: {label}",
+             f"{result.get('reason', '')}\n\n묘캣님 승인 예측: {result.get('owner_would_approve', 'unsure')}\n"
+             f"{result.get('comment', '')}".strip())
+    STORE.write("review_log", {"time": now_iso(), "jobId": job_id, "command": command[:300], "verdict": verdict,
+                               "reason": str(result.get("reason") or "")[:2000], "redoAgent": redo_agent,
+                               "ownerWouldApprove": str(result.get("owner_would_approve") or "")})
+    set_status("geomsu", "idle")
+    return result
+
+
+async def run_squad(job_id: str, command: str) -> None:
+    set_status("chonggwal", "working", "업무 분배")
+    choices = selectable_agents()
+    selectable = ", ".join(f"{a}({agent_name(a)}: {AGENTS[a].get('role', '')})" for a in choices)
+    raw = await ask(
+        "chonggwal", AGENTS["chonggwal"]["systemPrompt"],
+        f"묘캣님 지시:\n{command}\n\n"
+        f"일을 맡길 수 있는 비서: {selectable}. 꼭 필요한 비서만 골라라 (검수이·올림이는 자동으로 붙는다).\n"
+        "아래 JSON 한 개만 출력하고 다른 말은 쓰지 마라.\n"
+        '{"agents": ["geomsaek", "gihwek"], '
+        '"tasks": {"geomsaek": "구체적인 업무", "gihwek": "구체적인 업무"}, '
+        '"memo": "묘캣님께 드리는 한 줄 메모"}',
+    )
+    plan = parse_json_object(raw)
+    chosen = [a for a in choices if a in (plan.get("agents") or [])] or ["geomsaek", "gihwek"]
+    tasks = plan.get("tasks") if isinstance(plan.get("tasks"), dict) else {}
+    tasks = {a: str(tasks.get(a) or command) for a in chosen}
+    memo = str(plan.get("memo") or "업무를 분배했습니다.")
+    for a in chosen:
+        new_item(job_id, "chonggwal", a, "dispatch", f"{agent_name(a)}에게 업무 지시", tasks[a])
+        set_status(a, "waiting", tasks[a])
+    new_item(job_id, "chonggwal", "owner", "status", "업무 분배 완료",
+             memo + "\n\n" + "\n".join(f"- {agent_name(a)}: {tasks[a]}" for a in chosen))
+    set_status("chonggwal", "working", "비서들 진행 상황 확인")
+
+    outputs: dict[str, str] = {}
+    items: dict[str, dict[str, Any]] = {}
+    for a in chosen:
+        r = await run_agent(job_id, a, tasks[a], command, outputs)
+        outputs[a], items[a] = r["text"], r["item"]
+
+    # 검수이 → 필요하면 한 번 재작업
+    verdict = await review(job_id, command, outputs)
+    redo = str(verdict.get("redo_agent") or "")
+    if verdict["verdict"] == "redo" and redo in outputs:
+        others = {k: v for k, v in outputs.items() if k != redo}
+        r = await run_agent(job_id, redo, tasks[redo], command, others, redo_note=str(verdict.get("reason", "")))
+        outputs[redo], items[redo] = r["text"], r["item"]
+        verdict = await review(job_id, command, outputs)
+
+    # 총괄이 최종 보고 + 컨펌 판단
+    top_kind = max((kind_of(a) for a in outputs), key=lambda k: KIND_RANK.index(k) if k in KIND_RANK else 0)
+    final = await ask(
+        "chonggwal", AGENTS["chonggwal"]["systemPrompt"],
+        f"묘캣님 지시: {command}\n\n{context_block(outputs, 2500)}\n\n"
+        f"[검수이 판단] {verdict.get('verdict')} / {verdict.get('reason', '')}\n\n"
+        "묘캣님께 올릴 최종 보고를 써라. 맨 위에 세 줄 요약, 그 다음 핵심 결과물, "
+        "마지막에 '승인하시면 다음 단계'로 올림이가 할 일을 짧게 적어라.",
+    )
+    media = [m for a in outputs for m in items[a]["media"]]
+    auto_ok = POLICY["autoApprove"].get(top_kind, False) and verdict["verdict"] == "pass" \
+        and str(verdict.get("owner_would_approve", "")).lower() != "no"
+    if auto_ok:
+        confirm = {"level": "chonggwal", "state": "auto_approved",
+                   "reason": f"위임 규칙: {KIND_LABEL.get(top_kind, top_kind)} + 검수이 통과"}
+    else:
+        why = "검수이가 애매하다고 판단" if verdict["verdict"] != "pass" else f"{KIND_LABEL.get(top_kind, top_kind)}은 묘캣님 확인 필요"
+        confirm = {"level": "owner", "state": "pending", "reason": why}
+    new_item(job_id, "chonggwal", "owner", "report", f"최종 보고: {command[:40]}", final, media, confirm,
+             extra={"command": command, "kinds": [kind_of(a) for a in outputs], "outputs": outputs})
+    set_status("chonggwal", "idle")
+    if "pyeonjip" in outputs:
+        create_edit_job(job_id, command, outputs["pyeonjip"])
+    if auto_ok and top_kind in ("plan", "design", "edit"):
+        await run_publish_prep(job_id, command, outputs)
+
+
+async def run_publish_prep(job_id: str, command: str, outputs: dict[str, str]) -> None:
+    """승인된 콘텐츠에 대해 올림이가 채널별 게시글을 준비 → 업로드는 위임 규칙에 따라 컨펌."""
+    set_status("ollim", "working", "채널별 게시글 준비")
+    new_item(job_id, "chonggwal", "ollim", "dispatch", "올림이에게 업로드 준비 지시", "승인된 결과물로 채널별 게시글을 준비해 주세요.")
+    text = await ask(
+        "ollim", AGENTS["ollim"]["systemPrompt"],
+        f"묘캣님 지시: {command}\n\n{context_block(outputs, 2500)}\n\n"
+        "유튜브(제목·설명·태그·고정 댓글), 유튜브 쇼츠, 틱톡, 인스타 릴스, 티스토리(제목·본문 요약·태그) 각각에 맞는 "
+        "게시글과 해시태그, 추천 업로드 시간(한국 시간)을 채널별로 나눠 써라. 채널마다 왜 그렇게 써야 반응이 좋은지 한 줄씩 덧붙여라.",
+    )
+    media = [await save_doc(job_id, "ollim", "채널별 업로드 준비", text)]
+    if POLICY["autoApprove"].get("upload"):
+        confirm = {"level": "chonggwal", "state": "auto_approved", "reason": "위임 규칙: 업로드"}
+    else:
+        confirm = {"level": "owner", "state": "pending", "reason": "업로드는 묘캣님 최종 확인 필요"}
+    new_item(job_id, "ollim", "owner", "upload", "업로드 준비 완료 — 최종 확인", text, media, confirm,
+             extra={"command": command, "kinds": ["upload"], "outputs": outputs})
+    set_status("ollim", "idle")
+
+
+async def run_single(job_id: str, agent_id: str, command: str) -> None:
+    r = await run_agent(job_id, agent_id, command, command, {})
+    if agent_id == "pyeonjip" and create_edit_job(job_id, command, r["text"]):
+        return   # 컨펌은 PC 워커가 미리보기 영상을 올린 뒤에 받는다
+    kind = kind_of(agent_id)
+    item = r["item"]
+    if kind in POLICY["autoApprove"] and not POLICY["autoApprove"][kind]:
+        item["confirm"] = {"level": "owner", "state": "pending", "reason": "직접 지시한 결과"}
+        item["_meta"] = {"command": command, "kinds": [kind], "outputs": {agent_id: r["text"]}}
+        put_item(item)
+        await notify_owner(item)
+
+
+async def run_upgrade(job_id: str) -> None:
+    """총괄이 능력 업그레이드: 최근 승인/반려 기록을 보고 비서 프롬프트 개선안을 낸다 → 묘캣님 승인 시 적용."""
+    set_status("chonggwal", "working", "비서 능력 업그레이드 검토")
+    history = "\n".join(
+        f"- {d.get('itemTitle', '')}: {d.get('decision')} {d.get('feedback', '')}" for d in recent_decisions(40)
+    ) or "(기록 없음)"
+    prompts = "\n".join(f"[{a}] {agent_name(a)}: {AGENTS[a]['systemPrompt']}" for a in agent_order())
+    raw = await ask(
+        "chonggwal", AGENTS["chonggwal"]["systemPrompt"],
+        f"[현재 비서 프롬프트]\n{prompts}\n\n[묘캣님 승인/반려 기록]\n{history}\n\n"
+        "기록을 근거로 능력을 올려야 할 비서의 프롬프트를 고쳐라. 바꿀 비서만 넣고, 근거가 없으면 비워라. "
+        "아래 JSON 한 개만 출력.\n"
+        '{"changes": {"agent_id": "새 프롬프트 전체"}, "summary": "무엇을 왜 바꿨는지 비서별로 한 줄씩"}',
+    )
+    data = parse_json_object(raw)
+    changes = {k: str(v) for k, v in (data.get("changes") or {}).items() if k in AGENTS and str(v).strip()}
+    set_status("chonggwal", "idle")
+    if not changes:
+        new_item(job_id, "chonggwal", "owner", "status", "능력 업그레이드: 바꿀 점 없음",
+                 str(data.get("summary") or "아직 근거가 되는 승인/반려 기록이 부족합니다."))
+        return
+    body = str(data.get("summary") or "") + "\n\n" + "\n\n".join(
+        f"[{agent_name(a)}] 새 프롬프트\n{p}" for a, p in changes.items())
+    new_item(job_id, "chonggwal", "owner", "report", "비서 능력 업그레이드 제안", body, [],
+             {"level": "owner", "state": "pending", "reason": "비서 프롬프트 변경은 묘캣님 승인 필요"},
+             extra={"upgrade": changes})
+
+
+def friendly_error(e: Exception) -> str:
+    if isinstance(e, anthropic.AuthenticationError):
+        return "Claude API 키가 올바르지 않습니다 (.env 또는 Render Environment 확인)."
+    if isinstance(e, anthropic.RateLimitError):
+        return "Claude 사용량 한도에 걸렸습니다. 잠시 후 다시 시도하세요."
+    if isinstance(e, anthropic.APIStatusError):
+        return f"Claude API 오류 (HTTP {e.status_code}): {e.message}"
+    if isinstance(e, anthropic.APIConnectionError):
+        return "Claude 서버에 연결하지 못했습니다 (인터넷 확인)."
+    return str(e) or e.__class__.__name__
+
+
+def start_job(coro_factory, job_id: str) -> None:
+    async def runner():
+        try:
+            await coro_factory()
+        except Exception as e:
+            new_item(job_id, "chonggwal", "owner", "error", "작업 중 오류", friendly_error(e))
+            for a in AGENTS.values():
+                if a["status"] != "idle":
+                    a["status"], a["currentTask"] = "idle", ""
+        finally:
+            JOBS.pop(job_id, None)
+
+    JOBS[job_id] = asyncio.get_running_loop().create_task(runner())
+
+
+def new_job_id() -> str:
+    return f"j_{int(time.time())}_{secrets.token_hex(3)}"
+
+
+def submit_command(command: str, target: str) -> str:
+    job_id = new_job_id()
+    target = target if target in AGENTS else "chonggwal"
+    if target == "geomsu":   # 검수이는 검수할 결과물이 있어야 하므로 총괄이에게
+        target = "chonggwal"
+    STORE.write("command", {"time": now_iso(), "jobId": job_id, "target": target, "command": command})
+    new_item(job_id, "owner", target, "command", f"묘캣님 지시 → {agent_name(target)}", command)
+    if target == "chonggwal":
+        start_job(lambda: run_squad(job_id, command), job_id)
+    else:
+        start_job(lambda: run_single(job_id, target, command), job_id)
+    return job_id
+
+
+def apply_decision(item: dict[str, Any], decision: str, feedback: str) -> None:
+    item["confirm"] = {"level": "owner", "state": decision, "feedback": feedback}
+    put_item(item)
+    add_decision({"time": now_iso(), "itemId": item["id"], "itemTitle": item["title"],
+                  "kind": item["kind"], "decision": decision, "feedback": feedback})
+    meta = item.get("_meta") or {}
+    job_id = item["jobId"]
+
+    if meta.get("editJob"):   # 편집 미리보기 영상에 대한 결정
+        ej = EDIT_JOBS.get(meta["editJob"])
+        if ej:
+            ej["status"] = "APPROVED" if decision == "approved" else "REJECTED"
+            save_edit_job(ej)
+        if decision == "approved":
+            new_item(job_id, "pyeonjip", "owner", "status", "편집 미리보기 승인",
+                     "PC의 worker\\outputs 폴더에 있는 Premiere XML(.xml)을 Premiere 에서 열면 원본 화질로 같은 컷이 잡혀 있습니다.")
+        elif feedback:
+            new_item(job_id, "chonggwal", "pyeonjip", "dispatch", "편집이에게 다시 편집 지시", feedback)
+            submit_command(f"{meta.get('command', '')}\n\n[묘캣님 반려 사유 — 반드시 반영]\n{feedback}", "pyeonjip")
+        return
+
+    if decision == "approved":
+        if meta.get("upgrade"):
+            for aid, prompt in meta["upgrade"].items():
+                if aid in AGENTS:
+                    AGENTS[aid]["systemPrompt"] = prompt
+                    AGENTS[aid]["ovr"] = min(99, int(AGENTS[aid].get("ovr", 80)) + 1)
+            save_agents()
+            new_item(job_id, "chonggwal", "owner", "status", "능력 업그레이드 적용 완료",
+                     "\n".join(f"- {agent_name(a)} OVR {AGENTS[a]['ovr']}" for a in meta["upgrade"] if a in AGENTS))
+        elif "upload" in meta.get("kinds", []):
+            new_item(job_id, "ollim", "owner", "status", "업로드 승인 확인",
+                     "채널별 게시글이 준비되어 있습니다. 현재 버전은 실제 업로드를 자동으로 하지 않습니다.\n"
+                     "결과물 보관함의 '채널별 업로드 준비' 문서를 복사해 각 채널에 올려 주세요.")
+        elif meta.get("outputs") and set(meta.get("kinds", [])) & {"plan", "design", "edit"}:
+            start_job(lambda: run_publish_prep(job_id, meta["command"], meta["outputs"]), job_id + "_pub")
+    elif decision == "rejected" and feedback and "upload" in meta.get("kinds", []) and meta.get("outputs"):
+        # 업로드 글만 반려 → 올림이만 다시 (기획부터 다시 돌리지 않음)
+        new_item(job_id, "chonggwal", "ollim", "dispatch", "올림이에게 다시 준비 지시", feedback)
+        start_job(lambda: run_publish_prep(
+            job_id, f"{meta['command']}\n\n[묘캣님 반려 사유 — 반드시 반영]\n{feedback}", meta["outputs"]),
+            job_id + "_pub2")
+    elif decision == "rejected" and feedback and meta.get("command"):
+        # 반려 사유를 반영해 총괄이가 다시 진행 (아직 시작 안 한 편집 작업은 취소)
+        cancel_edit_jobs(job_id)
+        new_item(job_id, "chonggwal", "owner", "status", "반려 사유 반영해 다시 진행합니다", feedback)
+        submit_command(f"{meta['command']}\n\n[묘캣님 반려 사유 — 반드시 반영]\n{feedback}", "chonggwal")
+
+
+# ---------------------------------------------------------------------------
+# FastAPI 앱
+# ---------------------------------------------------------------------------
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await STORE.start()
+    yield
+    await STORE.flush()
+
+
+app = FastAPI(title="묘캣 AI 스쿼드 백엔드 v4", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+OPEN_PATHS = {"/", "/health", "/api/health", "/manifest.json", "/sw.js", "/favicon.ico"}
+
+# ---- PIN 무차별 대입 방지: IP 당 15분에 10번, 전체 15분에 50번까지만 틀릴 수 있다 ----
+FAIL_WINDOW = 15 * 60
+FAILS: dict[str, list[float]] = {}
+GLOBAL_FAILS: list[float] = []
+GOOD_IPS: dict[str, float] = {}     # 최근 7일 안에 PIN 을 맞힌 IP (전체 잠금 중에도 통과)
+
+
+def client_ip(request: Request) -> str:
+    for h in ("cf-connecting-ip", "true-client-ip"):
+        if request.headers.get(h):
+            return request.headers[h].strip()
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[-1].strip()   # 맨 오른쪽 = 프록시가 직접 본 주소 (앞쪽은 위조 가능)
+    return request.client.host if request.client else "?"
+
+
+def is_locked(ip: str) -> bool:
+    now = time.time()
+    FAILS[ip] = [t for t in FAILS.get(ip, []) if now - t < FAIL_WINDOW]
+    GLOBAL_FAILS[:] = [t for t in GLOBAL_FAILS if now - t < FAIL_WINDOW]
+    if len(FAILS[ip]) >= 10:
+        return True
+    return len(GLOBAL_FAILS) >= 50 and now - GOOD_IPS.get(ip, 0) > 7 * 86400
+
+
+def given_secret(request: Request) -> str:
+    pin = request.headers.get("x-myocat-pin", "")
+    if pin:
+        return pin.strip()
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return (request.query_params.get("token") or request.query_params.get("pin") or "").strip()
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    path = request.url.path
+    needs = request.method != "OPTIONS" and path not in OPEN_PATHS and (
+        path.startswith("/api/") or path.startswith("/media/") or path.startswith("/webhook/"))
+    if needs:
+        if SECRET_TOO_WEAK:
+            return JSONResponse({"ok": False, "error": f"서버에 잠금 PIN(MYOCAT_PIN, {MIN_PIN_LEN}자 이상)이 설정되지 않았습니다. "
+                                                      "Render → Environment 에 MYOCAT_PIN 을 추가하세요."}, status_code=503)
+        if SECRET:
+            ip = client_ip(request)
+            if is_locked(ip):
+                return JSONResponse({"ok": False, "error": "PIN 을 여러 번 틀려 15분 동안 잠겼습니다."}, status_code=429)
+            if not secrets.compare_digest(given_secret(request).encode(), SECRET.encode()):
+                FAILS.setdefault(ip, []).append(time.time())
+                GLOBAL_FAILS.append(time.time())
+                return JSONResponse({"ok": False, "error": "PIN(인증 토큰)이 맞지 않습니다."}, status_code=401)
+            GOOD_IPS[ip] = time.time()
+    return await call_next(request)
+
+
+def public_item(item: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in item.items() if k != "_meta"}
+
+
+def public_agent(a: dict[str, Any]) -> dict[str, Any]:
+    out = {k: a.get(k) for k in ("id", "name", "role", "position", "ovr", "imageUrl", "status", "currentTask",
+                                 "systemPrompt", "kind", "custom")}
+    out["tier"] = tier_of(a["id"])
+    out["model"] = model_for(a["id"])
+    return out
+
+
+def lan_urls(port: int) -> list[str]:
+    ips: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    return [f"http://{ip}:{port}" for ip in sorted(ips) if not ip.startswith("127.")]
+
+
+PORT = int(env("PORT", "8000"))
+
+
+def _web_file(name: str) -> FileResponse:
+    path = (WEB_DIR / name).resolve()
+    if not path.is_relative_to(WEB_DIR.resolve()) or not path.is_file():
+        raise HTTPException(status_code=404, detail="없는 파일입니다.")
+    return FileResponse(path, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/")
+async def dashboard() -> FileResponse:
+    return FileResponse(DASHBOARD_FILE, media_type="text/html; charset=utf-8",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.json")
+async def manifest() -> FileResponse:
+    return _web_file("manifest.json")
+
+
+@app.get("/sw.js")
+async def service_worker() -> FileResponse:
+    return _web_file("sw.js")
+
+
+@app.get("/web/{name:path}")
+async def web_static(name: str) -> FileResponse:
+    return _web_file(name)
+
+
+@app.get("/health")
+async def render_health() -> dict[str, Any]:
+    """Render 헬스체크용 (비밀 정보 없음)."""
+    return {"ok": True, "status": "ok", "version": "4"}
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    key_ok = bool(GEMINI_API_KEY) if AI_PROVIDER == "gemini" else bool(ANTHROPIC_API_KEY)
+    prov = "gemini" if AI_PROVIDER == "gemini" else "claude"
+    return {
+        "ok": True, "service": "myocat_ai_squad_backend", "version": "4",
+        "provider": AI_PROVIDER, "model": MODELS[prov]["heavy"],
+        "models": {"light": MODELS[prov]["light"], "heavy": MODELS[prov]["heavy"]},
+        "apiKeyLoaded": key_ok, "webSearch": ENABLE_WEB_SEARCH,
+        "authRequired": bool(SECRET) or SECRET_TOO_WEAK, "pinConfigured": not SECRET_TOO_WEAK and bool(SECRET),
+        "storage": STORE.kind, "cloud": IS_CLOUD,
+        "lanUrls": lan_urls(PORT) if ALLOW_LAN and not IS_CLOUD else [], "notify": "ntfy" if NTFY_TOPIC else "none",
+        "imageGeneration": bool(GEMINI_IMAGE_MODEL and GEMINI_API_KEY), "runningJobs": len(JOBS),
+        "workerOnline": worker_online(),
+        "editPending": sum(1 for j in EDIT_JOBS.values() if j["status"] == "EDIT_PENDING"),
+    }
+
+
+# ---- 비서 카드 / 스쿼드 ----
+@app.get("/api/agents")
+async def get_agents() -> dict[str, Any]:
+    return {"ok": True, "agents": [public_agent(AGENTS[a]) for a in agent_order()]}
+
+
+def apply_agent_fields(a: dict[str, Any], body: dict[str, Any]) -> None:
+    for key in ("name", "role", "position", "systemPrompt"):
+        if isinstance(body.get(key), str) and body[key].strip():
+            a[key] = body[key].strip()[:4000]
+    if body.get("ovr") is not None:
+        try:
+            a["ovr"] = max(1, min(99, int(body["ovr"])))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="OVR은 1~99 숫자여야 합니다.")
+    if body.get("tier") in ("light", "heavy", ""):
+        a["tier"] = body["tier"]
+    if a.get("custom") and body.get("kind") in KIND_RANK:
+        a["kind"] = body["kind"]
+
+
+@app.put("/api/agents/{agent_id}")
+async def update_agent(agent_id: str, request: Request) -> dict[str, Any]:
+    if agent_id not in AGENTS:
+        raise HTTPException(status_code=404, detail="없는 비서입니다.")
+    apply_agent_fields(AGENTS[agent_id], await request.json())
+    save_agents()
+    return {"ok": True, "agent": public_agent(AGENTS[agent_id])}
+
+
+def create_custom_agent(body: dict[str, Any]) -> dict[str, Any]:
+    if sum(1 for a in AGENTS.values() if a.get("custom")) >= MAX_CUSTOM_AGENTS:
+        raise HTTPException(status_code=400, detail=f"커스텀 비서는 {MAX_CUSTOM_AGENTS}명까지 영입할 수 있습니다.")
+    name = str(body.get("name") or "").strip()
+    prompt = str(body.get("systemPrompt") or "").strip()
+    if not name or not prompt:
+        raise HTTPException(status_code=400, detail="새 비서는 name(이름)과 systemPrompt(역할 설명)가 필요합니다.")
+    aid = str(body.get("id") or "").strip().lower()
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,23}", aid) or aid in AGENTS:
+        aid = f"c_{secrets.token_hex(3)}"
+    a = {"id": aid, "name": name[:20], "role": "영입 비서", "position": "SUB", "ovr": 75, "systemPrompt": prompt,
+         "imageUrl": "", "kind": "plan", "tier": "", "custom": True, "sort": 100 + len(AGENTS),
+         "status": "idle", "currentTask": ""}
+    apply_agent_fields(a, body)
+    AGENTS[aid] = a
+    return a
+
+
+def squad_payload() -> dict[str, Any]:
+    prov = "gemini" if AI_PROVIDER == "gemini" else "claude"
+    return {"ok": True, "agents": [public_agent(AGENTS[a]) for a in agent_order()], "policy": POLICY,
+            "models": {"provider": prov, **MODELS[prov]}}
+
+
+@app.get("/api/squad")
+async def get_squad() -> dict[str, Any]:
+    return squad_payload()
+
+
+@app.put("/api/squad")
+async def sync_squad(request: Request) -> dict[str, Any]:
+    """스쿼드 동기화: {"agents": [{id?, name, role, position, ovr, systemPrompt, kind?, tier?}], "policy"?: {...}}
+    - 있는 id 는 수정, 없는 id(또는 id 생략)는 커스텀 비서로 영입."""
+    body = await request.json()
+    for entry in body.get("agents") or []:
+        if not isinstance(entry, dict):
+            continue
+        aid = str(entry.get("id") or "")
+        if aid in AGENTS:
+            apply_agent_fields(AGENTS[aid], entry)
+        else:
+            create_custom_agent(entry)
+    save_agents()
+    if isinstance(body.get("policy"), dict):
+        update_policy(body["policy"])
+    return squad_payload()
+
+
+@app.post("/api/squad/agents")
+async def recruit_agent(request: Request) -> dict[str, Any]:
+    a = create_custom_agent(await request.json())
+    save_agents()
+    return {"ok": True, "agent": public_agent(a)}
+
+
+@app.delete("/api/squad/agents/{agent_id}")
+async def release_agent(agent_id: str) -> dict[str, Any]:
+    a = AGENTS.get(agent_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="없는 비서입니다.")
+    if not a.get("custom"):
+        raise HTTPException(status_code=400, detail="기본 비서 7명은 방출할 수 없습니다.")
+    del AGENTS[agent_id]
+    STORE.write("agent_delete", agent_id)
+    save_agents()
+    return {"ok": True}
+
+
+MAX_IMAGE = 8 * 1024 * 1024
+MAX_UPLOAD = (int(env("SUPABASE_MAX_FILE_MB", "50")) * 1024 * 1024) if isinstance(STORE, SupabaseStore) \
+    else 2 * 1024 * 1024 * 1024
+
+
+async def read_limited(file: UploadFile, limit: int) -> bytes:
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(status_code=400, detail=f"파일은 {limit // (1024 * 1024)}MB 이하만 올릴 수 있습니다.")
+    return data
+
+
+@app.post("/api/agents/{agent_id}/image")
+async def upload_agent_image(agent_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    if agent_id not in AGENTS:
+        raise HTTPException(status_code=404, detail="없는 비서입니다.")
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        raise HTTPException(status_code=400, detail="jpg/png/webp/gif 이미지만 올릴 수 있습니다.")
+    data = await read_limited(file, MAX_IMAGE)
+    if isinstance(STORE, LocalStore):
+        for old in (MEDIA_DIR / "_cards").glob(f"{agent_id}.*"):
+            old.unlink(missing_ok=True)
+    rel = f"_cards/{agent_id}{ext}"
+    await STORE.put_file(rel, data, guess_mime(rel))
+    AGENTS[agent_id]["imageUrl"] = f"{media_url(rel)}?v={int(time.time())}"
+    save_agents()
+    return {"ok": True, "imageUrl": AGENTS[agent_id]["imageUrl"]}
+
+
+# ---- 지시 / 피드 / 컨펌 ----
+@app.post("/api/command")
+async def command(request: Request) -> dict[str, Any]:
+    body = await request.json()
+    text = str(body.get("command") or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="지시 내용이 비어 있습니다.")
+    return {"ok": True, "jobId": submit_command(text[:4000], str(body.get("target") or "chonggwal"))}
+
+
+@app.post("/api/upgrade")
+async def upgrade() -> dict[str, Any]:
+    job_id = new_job_id()
+    start_job(lambda: run_upgrade(job_id), job_id)
+    return {"ok": True, "jobId": job_id}
+
+
+@app.get("/api/feed")
+async def feed(since: int | None = None) -> dict[str, Any]:
+    items = sorted(FEED.values(), key=lambda i: i["seq"])
+    items = [i for i in items if i["seq"] > since] if since is not None else items[-200:]
+    return {"ok": True, "seq": SEQ, "pendingOwner": pending_owner_count(),
+            "items": [public_item(i) for i in items]}
+
+
+DECISION_ALIASES = {"approved": "approved", "approve": "approved", "confirm": "approved", "ok": "approved",
+                    "rejected": "rejected", "reject": "rejected", "deny": "rejected"}
+
+
+def decide(item_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    item = FEED.get(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="없는 항목입니다.")
+    if (item.get("confirm") or {}).get("state") != "pending":
+        raise HTTPException(status_code=409, detail="이미 결정된 항목입니다.")
+    dec = DECISION_ALIASES.get(str(body.get("decision") or "").lower())
+    if not dec:
+        raise HTTPException(status_code=400, detail="decision은 approved 또는 rejected 입니다.")
+    apply_decision(item, dec, str(body.get("feedback") or "").strip()[:2000])
+    return {"ok": True, "itemId": item_id, "decision": dec}
+
+
+@app.post("/api/feed/{item_id}/decision")
+async def decision(item_id: str, request: Request) -> dict[str, Any]:
+    return decide(item_id, await request.json())
+
+
+@app.post("/api/review")
+async def review_endpoint(request: Request) -> dict[str, Any]:
+    """컨펌/반려: {"itemId": "f_...", "decision": "approved|rejected", "feedback": "반려 사유"}"""
+    body = await request.json()
+    return decide(str(body.get("itemId") or body.get("id") or ""), body)
+
+
+@app.get("/api/review")
+async def review_queue() -> dict[str, Any]:
+    """묘캣님 컨펌 대기 목록."""
+    items = [public_item(i) for i in sorted(FEED.values(), key=lambda i: i["seq"])
+             if (i.get("confirm") or {}).get("level") == "owner" and i["confirm"].get("state") == "pending"]
+    return {"ok": True, "items": items}
+
+
+def update_policy(body: dict[str, Any]) -> None:
+    auto = body.get("autoApprove") or {}
+    for k in KIND_RANK:
+        if k in auto:
+            POLICY["autoApprove"][k] = bool(auto[k])
+    if isinstance(body.get("notes"), str):
+        POLICY["notes"] = body["notes"][:4000]
+    STORE.write("policy", POLICY)
+
+
+@app.get("/api/policy")
+async def get_policy() -> dict[str, Any]:
+    return {"ok": True, **POLICY}
+
+
+@app.put("/api/policy")
+async def put_policy(request: Request) -> dict[str, Any]:
+    update_policy(await request.json())
+    return {"ok": True, **POLICY}
+
+
+# ---- 결과물 파일 ----
+def check_folder(folder: str) -> str:
+    folder = folder.strip("/")
+    if not re.fullmatch(r"[A-Za-z0-9_\-가-힣]{1,40}", folder):
+        raise HTTPException(status_code=400, detail="잘못된 폴더 이름입니다.")
+    return folder
+
+
+@app.get("/api/media")
+async def list_media(folder: str = "outputs") -> dict[str, Any]:
+    folder = check_folder(folder)
+    files = await STORE.list_files(folder)
+    if files is None:
+        raise HTTPException(status_code=404, detail="없는 폴더입니다.")
+    out = [{**f, "url": media_url(f"{folder}/{f['name']}"), "type": media_type(f["name"])} for f in files]
+    return {"ok": True, "folder": folder, "folders": await STORE.folders(), "files": out[:500]}
+
+
+@app.post("/api/media/upload")
+async def upload_media(folder: str = "sources", file: UploadFile = File(...)) -> dict[str, Any]:
+    folder = check_folder(folder)
+    if folder.startswith("_"):
+        raise HTTPException(status_code=400, detail="이 폴더에는 올릴 수 없습니다.")
+    name = safe_name(file.filename or "upload.bin")
+    if isinstance(STORE, LocalStore):   # PC 에서는 큰 영상도 받도록 조금씩 나눠 저장
+        path = STORE._path(f"{folder}/{name}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            path = path.with_name(f"{path.stem}_{int(time.time())}{path.suffix}")
+        size, too_big = 0, False
+        with path.open("wb") as f:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD:
+                    too_big = True
+                    break
+                f.write(chunk)
+        if too_big:
+            path.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="2GB 이하 파일만 올릴 수 있습니다.")
+        rel = f"{folder}/{path.name}"
+    else:
+        data = await read_limited(file, MAX_UPLOAD)
+        rel = f"{folder}/{name}"
+        if await STORE.exists(rel):
+            rel = f"{folder}/{Path(name).stem}_{int(time.time())}{Path(name).suffix}"
+        await STORE.put_file(rel, data, guess_mime(rel))
+        size = len(data)
+    return {"ok": True, "file": {"name": Path(rel).name, "url": media_url(rel), "type": media_type(rel), "size": size}}
+
+
+@app.get("/media/{rel:path}")
+async def media_file(rel: str) -> Response:
+    try:
+        local = STORE.local_path(rel)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="잘못된 경로입니다.")
+    if isinstance(STORE, LocalStore):
+        if not local:
+            raise HTTPException(status_code=404, detail="없는 파일입니다.")
+        return FileResponse(local, media_type=guess_mime(local.name))  # Range 요청(영상 탐색) 지원
+    if media_type(rel) == "doc":   # 기획안 등 글은 서버가 직접 전달 (화면의 fetch 가 그대로 읽도록)
+        data = await STORE.get_bytes(rel)
+        if data is None:
+            raise HTTPException(status_code=404, detail="없는 파일입니다.")
+        return Response(data, media_type=guess_mime(rel))
+    url = await STORE.signed_url(rel)
+    if not url:
+        raise HTTPException(status_code=404, detail="없는 파일입니다.")
+    return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store"})
+
+
+# ---- PC 편집이 워커용 API ----
+def touch_worker(request: Request) -> None:
+    WORKER_SEEN["time"] = time.time()
+    WORKER_SEEN["name"] = unquote(request.headers.get("x-worker-name", "pc"))[:40]
+
+
+@app.get("/api/worker/jobs")
+async def worker_jobs(request: Request, status: str = "EDIT_PENDING") -> dict[str, Any]:
+    """워커가 30초마다 부른다. status=EDIT_PENDING 이면 가져갈 작업, all 이면 최근 작업 전체."""
+    touch_worker(request)
+    jobs = sorted(EDIT_JOBS.values(), key=lambda j: j.get("createdAt") or "")
+    if status == "all":
+        return {"ok": True, "jobs": [public_edit_job(j) for j in jobs[-50:]]}
+    if status not in EDIT_STATUSES:
+        raise HTTPException(status_code=400, detail="알 수 없는 상태입니다.")
+    now = datetime.now(KST)
+    picked = []
+    for j in jobs:
+        stale = j["status"] == "EDITING" and status == "EDIT_PENDING" and j.get("updatedAt") and \
+            (now - datetime.fromisoformat(j["updatedAt"])).total_seconds() > STALE_EDITING_SECONDS
+        if j["status"] == status or stale:
+            picked.append(public_edit_job(j))
+    return {"ok": True, "jobs": picked}
+
+
+def get_edit_job(job_id: str) -> dict[str, Any]:
+    j = EDIT_JOBS.get(job_id)
+    if not j:
+        raise HTTPException(status_code=404, detail="없는 편집 작업입니다.")
+    return j
+
+
+@app.post("/api/worker/jobs/{edit_id}/claim")
+async def worker_claim(edit_id: str, request: Request) -> dict[str, Any]:
+    touch_worker(request)
+    j = get_edit_job(edit_id)
+    stale = j["status"] == "EDITING" and j.get("updatedAt") and \
+        (datetime.now(KST) - datetime.fromisoformat(j["updatedAt"])).total_seconds() > STALE_EDITING_SECONDS
+    if j["status"] != "EDIT_PENDING" and not stale:
+        raise HTTPException(status_code=409, detail="이미 다른 곳에서 처리 중이거나 끝난 작업입니다.")
+    j["status"], j["worker"] = "EDITING", WORKER_SEEN["name"]
+    save_edit_job(j)
+    set_status("pyeonjip", "working", "PC에서 미리보기 영상 편집 중")
+    new_item(j["jobId"], "pyeonjip", "owner", "status", "편집 중 (PC 워커)",
+             f"{WORKER_SEEN['name']} PC가 컷 {len(j.get('clips') or [])}개로 미리보기 영상을 만들고 있습니다.")
+    return {"ok": True, "job": public_edit_job(j)}
+
+
+@app.post("/api/worker/jobs/{edit_id}/files")
+async def worker_upload(edit_id: str, request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+    touch_worker(request)
+    j = get_edit_job(edit_id)
+    if j["status"] != "EDITING":
+        raise HTTPException(status_code=409, detail="편집 중인 작업이 아닙니다.")
+    data = await read_limited(file, MAX_UPLOAD)
+    rel = f"outputs/{stamp()}_편집이_{safe_name(file.filename or 'preview.mp4')}"
+    await STORE.put_file(rel, data, guess_mime(rel))
+    return {"ok": True, "file": {"type": media_type(rel), "url": media_url(rel), "name": Path(rel).name,
+                                 "size": len(data)}}
+
+
+@app.post("/api/worker/jobs/{edit_id}/complete")
+async def worker_complete(edit_id: str, request: Request) -> dict[str, Any]:
+    """미리보기 업로드가 끝나면 상태를 '컨펌 대기(CONFIRM_PENDING)'로 바꾸고 묘캣님께 컨펌 요청."""
+    touch_worker(request)
+    j = get_edit_job(edit_id)
+    if j["status"] != "EDITING":
+        raise HTTPException(status_code=409, detail="편집 중인 작업이 아닙니다.")
+    body = await request.json()
+    files = [f for f in (body.get("files") or []) if isinstance(f, dict) and str(f.get("url", "")).startswith("/media/")]
+    note = str(body.get("note") or "")[:3000]
+    j["status"], j["result"] = "CONFIRM_PENDING", {"files": files, "note": note}
+    files.sort(key=lambda f: 0 if f.get("type") == "video" else 1)   # 영상을 맨 앞에
+    item = new_item(
+        j["jobId"], "pyeonjip", "owner", "edit", f"편집 미리보기 완료 — {j.get('title') or j['command'][:30]}",
+        (note + "\n\n" if note else "") + "[편집 지시서 요약]\n" + j["instructions"][:1500], files,
+        {"level": "owner", "state": "pending", "reason": "편집 미리보기는 묘캣님 확인 필요"},
+        extra={"editJob": j["id"], "command": j["command"], "kinds": ["edit"],
+               "outputs": {"pyeonjip": j["instructions"]}})
+    j["feedItemId"] = item["id"]
+    save_edit_job(j)
+    set_status("pyeonjip", "idle")
+    return {"ok": True, "job": public_edit_job(j), "feedItemId": item["id"]}
+
+
+@app.post("/api/worker/jobs/{edit_id}/fail")
+async def worker_fail(edit_id: str, request: Request) -> dict[str, Any]:
+    touch_worker(request)
+    j = get_edit_job(edit_id)
+    body = await request.json()
+    j["status"], j["error"] = "FAILED", str(body.get("error") or "알 수 없는 오류")[:2000]
+    save_edit_job(j)
+    set_status("pyeonjip", "idle")
+    new_item(j["jobId"], "pyeonjip", "owner", "error", "PC 편집 실패", j["error"])
+    return {"ok": True}
+
+
+@app.post("/api/worker/sources")
+async def worker_sources(request: Request) -> dict[str, Any]:
+    """워커가 PC 소스 폴더의 '파일 이름' 목록만 보낸다 (파일 자체는 올리지 않음)."""
+    touch_worker(request)
+    body = await request.json()
+    files = [str(f)[:300] for f in (body.get("files") or [])][:500]
+    KV["worker_sources"] = {"files": files, "time": now_iso(), "worker": WORKER_SEEN["name"]}
+    STORE.write("kv", {"worker_sources": KV["worker_sources"]})
+    return {"ok": True, "count": len(files)}
+
+
+# ---- 구버전 대시보드 호환 ----
+@app.post("/webhook/myocat-squad")
+async def webhook(request: Request) -> JSONResponse:
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="JSON 본문이 필요합니다.")
+    event = payload.get("event")
+    if event == "ping":
+        return JSONResponse({"ok": True, "event": "pong", "provider": AI_PROVIDER, "time": now_iso()})
+    if event == "confirmation_decision":
+        add_decision({"time": now_iso(), "itemId": payload.get("itemId"), "itemTitle": payload.get("itemTitle"),
+                      "kind": "", "decision": payload.get("decision"), "feedback": payload.get("feedback") or ""})
+        return JSONResponse({"ok": True, "saved": True})
+    if event == "agent_command":
+        text = str(payload.get("command") or "").strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="command가 비어 있습니다.")
+        job_id = submit_command(text, str((payload.get("targetAgent") or {}).get("id") or "chonggwal"))
+        return JSONResponse({"ok": True, "jobId": job_id, "route": "백그라운드 작업",
+                             "reply": "작업을 시작했습니다. 진행 상황은 피드(/api/feed)에 올라옵니다.", "steps": []})
+    raise HTTPException(status_code=400, detail=f"알 수 없는 event: {event}")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    host = "0.0.0.0" if (ALLOW_LAN or IS_CLOUD) else "127.0.0.1"
+    print(f"\n  묘캣 AI 스쿼드 백엔드 v4 실행 중 → 이 PC 브라우저: http://localhost:{PORT}")
+    print(f"  저장소: {'Supabase' if isinstance(STORE, SupabaseStore) else '이 PC (backend/data, media)'}"
+          f" / 모델: light={model_for('geomsaek')} heavy={model_for('chonggwal')}")
+    if ALLOW_LAN and not IS_CLOUD:
+        for url in lan_urls(PORT):
+            print(f"  폰/태블릿(같은 와이파이): {url}/?token={SECRET}")
+        print("  ※ 위 주소에는 비밀 토큰이 들어 있습니다. 다른 사람에게 보여 주지 마세요.")
+    print()
+    uvicorn.run(app, host=host, port=PORT)

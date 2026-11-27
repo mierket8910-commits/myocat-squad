@@ -1,0 +1,19 @@
+# 비밀 값이 든 설정 파일 — 절대 GitHub 에 올리지 않음
+.env
+**/.env
+
+# 파이썬 설치 폴더·임시 파일
+.venv/
+**/.venv/
+__pycache__/
+*.pyc
+*.tmp
+
+# PC 에만 두는 데이터 (클라우드에서는 Supabase 에 저장)
+backend/data/
+media/
+worker/outputs/
+worker/*.log
+
+# 개인 도구 설정
+.claude/

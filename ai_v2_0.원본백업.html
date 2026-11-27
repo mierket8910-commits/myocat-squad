@@ -1,0 +1,1851 @@
+<!DOCTYPE html>
+<html lang="ko" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>이풋볼 묘캣 AI 스쿼드 지휘소 v2.0</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans KR"', 'Inter', 'sans-serif'],
+          },
+          colors: {
+            navy: {
+              950: '#040812',
+              900: '#091124',
+              800: '#101d3b',
+              700: '#192b54',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      background-color: #040812;
+      color: #f1f5f9;
+      font-family: 'Noto Sans KR', 'Inter', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+
+    /* eFootball Tactical Pitch */
+    .pitch-bg {
+      background:
+        radial-gradient(circle at 50% 42%, rgba(16, 185, 129, 0.16) 0%, rgba(4, 8, 18, 0.94) 72%),
+        repeating-linear-gradient(
+          0deg,
+          rgba(16, 185, 129, 0.045) 0px,
+          rgba(16, 185, 129, 0.045) 36px,
+          rgba(0, 240, 255, 0.015) 36px,
+          rgba(0, 240, 255, 0.015) 72px
+        );
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Card Tier Themes */
+    .ef-card {
+      position: relative;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+    .ef-card:hover {
+      transform: translateY(-3px) scale(1.02);
+    }
+
+    /* Epic Gold */
+    .tier-epic {
+      background: linear-gradient(155deg, rgba(78, 52, 12, 0.96) 0%, rgba(30, 20, 6, 0.98) 55%, rgba(12, 10, 6, 0.99) 100%);
+      border: 2px solid #fbbf24;
+      box-shadow: 0 0 22px rgba(251, 191, 36, 0.3), inset 0 1px 0 rgba(254, 243, 199, 0.35);
+    }
+    .tier-epic:hover { box-shadow: 0 0 30px rgba(251, 191, 36, 0.52); }
+
+    /* Show Time Purple */
+    .tier-showtime {
+      background: linear-gradient(155deg, rgba(59, 17, 92, 0.95) 0%, rgba(23, 11, 44, 0.98) 60%, rgba(10, 7, 22, 0.99) 100%);
+      border: 1.5px solid #c084fc;
+      box-shadow: 0 8px 20px rgba(168, 85, 247, 0.24), inset 0 1px 0 rgba(233, 213, 255, 0.22);
+    }
+    .tier-showtime:hover { box-shadow: 0 10px 26px rgba(192, 132, 252, 0.42); }
+
+    /* Big Time Cyan */
+    .tier-bigtime {
+      background: linear-gradient(155deg, rgba(10, 56, 74, 0.95) 0%, rgba(8, 25, 43, 0.98) 60%, rgba(5, 12, 24, 0.99) 100%);
+      border: 1.5px solid #22d3ee;
+      box-shadow: 0 8px 20px rgba(34, 211, 238, 0.22), inset 0 1px 0 rgba(165, 243, 252, 0.22);
+    }
+    .tier-bigtime:hover { box-shadow: 0 10px 26px rgba(34, 211, 238, 0.42); }
+
+    /* Highlight Blue */
+    .tier-highlight {
+      background: linear-gradient(155deg, rgba(16, 40, 92, 0.95) 0%, rgba(9, 18, 44, 0.98) 60%, rgba(6, 10, 24, 0.99) 100%);
+      border: 1.5px solid #60a5fa;
+      box-shadow: 0 8px 20px rgba(59, 130, 246, 0.22), inset 0 1px 0 rgba(191, 219, 254, 0.22);
+    }
+    .tier-highlight:hover { box-shadow: 0 10px 26px rgba(96, 165, 250, 0.42); }
+
+    /* Pending Confirm Highlight */
+    .confirm-glow {
+      border: 1.5px solid rgba(245, 158, 11, 0.8);
+      box-shadow: 0 0 20px rgba(245, 158, 11, 0.18), inset 0 0 14px rgba(244, 63, 94, 0.08);
+    }
+
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.75); }
+      70% { transform: scale(1.06); box-shadow: 0 0 0 12px rgba(244, 63, 94, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
+    }
+    .recording-pulse { animation: pulse-ring 1.3s infinite; }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #040812; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+  </style>
+</head>
+<body class="min-h-screen pb-28 selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- Hidden File Inputs -->
+  <input type="file" id="cardImageInput" accept="image/*" class="hidden" />
+  <input type="file" id="recruitImageInput" accept="image/*" class="hidden" />
+  <input type="file" id="importJsonInput" accept=".json,application/json" class="hidden" />
+
+  <!-- ==================== 1. TOP HEADER ==================== -->
+  <header class="sticky top-0 z-40 bg-navy-950/90 backdrop-blur-md border-b border-cyan-500/20 px-3 sm:px-4 py-2.5">
+    <div class="max-w-6xl mx-auto flex items-center justify-between gap-2">
+      <!-- Brand -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 via-cyan-400 to-emerald-500 flex items-center justify-center shadow-lg shadow-cyan-500/20 shrink-0">
+          <i data-lucide="shield-check" class="w-5 h-5 text-navy-950 stroke-[2.5]"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <h1 class="text-sm sm:text-lg font-black tracking-tight text-white truncate">묘캣 AI 스쿼드 지휘소</h1>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-black bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">v2.0</span>
+          </div>
+          <div class="flex items-center gap-2 mt-0.5">
+            <span id="headerEngineBadge" class="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              시뮬레이션 모드
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Controls -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <!-- Sound Beep Toggle -->
+        <button id="soundToggleBtn" onclick="toggleSound()" title="알림 효과음 켜기/끄기"
+          class="p-2 rounded-xl bg-navy-800/80 hover:bg-navy-700 border border-slate-700/80 text-slate-300 transition">
+          <i data-lucide="volume-2" class="w-4 h-4 text-cyan-400"></i>
+        </button>
+
+        <!-- Engine Hub Button -->
+        <button onclick="openEngineModal()"
+          class="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-navy-800 hover:bg-navy-700 border border-cyan-500/35 text-xs font-bold text-cyan-300 transition">
+          <i data-lucide="settings" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">엔진 연동</span>
+        </button>
+
+        <!-- Pending Confirmations Bell -->
+        <button onclick="scrollToConfirmations()" title="묘캣님 최종 컨펌 대기 항목"
+          class="relative p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/45 text-amber-400 transition">
+          <i data-lucide="bell" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+          <span id="headerPendingCount"
+            class="absolute -top-1.5 -right-1.5 min-w-[19px] h-[19px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow-md shadow-rose-500/40">
+            0
+          </span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main class="max-w-6xl mx-auto px-3 sm:px-4 pt-4 space-y-6">
+
+    <!-- ==================== 2. TACTICAL SQUAD PITCH ==================== -->
+    <section class="pitch-bg rounded-2xl border border-emerald-500/25 p-3 sm:p-5 shadow-2xl">
+      <!-- SVG Tactical Pitch Lines -->
+      <svg class="absolute inset-0 w-full h-full pointer-events-none opacity-25" preserveAspectRatio="none" viewBox="0 0 400 540">
+        <rect x="12" y="12" width="376" height="516" fill="none" stroke="#10b981" stroke-width="1.5" rx="8" />
+        <line x1="12" y1="270" x2="388" y2="270" stroke="#10b981" stroke-width="1.5" />
+        <circle cx="200" cy="270" r="46" fill="none" stroke="#10b981" stroke-width="1.5" />
+        <circle cx="200" cy="270" r="3" fill="#10b981" />
+        <rect x="105" y="12" width="190" height="70" fill="none" stroke="#10b981" stroke-width="1.5" />
+        <rect x="105" y="458" width="190" height="70" fill="none" stroke="#10b981" stroke-width="1.5" />
+      </svg>
+
+      <!-- Pitch Top Bar -->
+      <div class="relative z-10 flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div class="flex items-center gap-2">
+          <span class="px-2.5 py-1 rounded-lg bg-navy-900/90 border border-cyan-500/30 text-[11px] font-black text-cyan-300">
+            GAME PLAN · 3-3-1
+          </span>
+          <span id="teamPowerBadge" class="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/35 text-[11px] font-black text-amber-300">
+            팀 파워 3,180
+          </span>
+        </div>
+
+        <button onclick="openRecruitModal()"
+          class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-navy-950 font-black text-xs flex items-center gap-1.5 shadow-lg shadow-cyan-500/20 transition">
+          <i data-lucide="user-plus" class="w-4 h-4"></i>
+          + 새 비서 영입
+        </button>
+      </div>
+
+      <!-- Formation Rows -->
+      <div class="relative z-10 space-y-3.5 sm:space-y-5">
+        <!-- Row 1: LWF (디잔이) | CF (편집이) | RWF (올림이) -->
+        <div id="row-attack" class="grid grid-cols-3 gap-2 sm:gap-4 max-w-2xl mx-auto items-end"></div>
+        <!-- Row 2: AMF (기획이) | CM/Captain (총괄이) | DMF (검색이) -->
+        <div id="row-mid" class="grid grid-cols-3 gap-2 sm:gap-4 max-w-2xl mx-auto items-center"></div>
+        <!-- Row 3: CB (검수이) + Any GK/CB recruits -->
+        <div id="row-def" class="flex flex-wrap justify-center gap-3 sm:gap-5 max-w-2xl mx-auto"></div>
+      </div>
+
+      <!-- Bench / Expanded Squad Section -->
+      <div id="benchSection" class="relative z-10 mt-5 pt-4 border-t border-emerald-500/20 hidden">
+        <div class="flex items-center justify-between mb-2.5">
+          <span class="text-xs font-black text-slate-300 flex items-center gap-1.5">
+            <i data-lucide="users" class="w-4 h-4 text-cyan-400"></i>
+            교체 명단 / 확장 스쿼드 (BENCH)
+          </span>
+          <span id="benchCountText" class="text-[11px] text-slate-400">0명</span>
+        </div>
+        <div id="row-bench" class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2 sm:gap-3"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. PENDING CONFIRMATION HIGHLIGHT BANNER ==================== -->
+    <section id="confirmBannerSection" class="hidden">
+      <div class="bg-gradient-to-r from-amber-500/15 via-rose-500/10 to-navy-900 border border-amber-500/45 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-xl shrink-0 animate-pulse">
+            🚨
+          </div>
+          <div>
+            <h2 class="text-sm sm:text-base font-black text-amber-300">
+              묘캣님 최종 컨펌 대기 (<span id="bannerPendingCount">0</span>건)
+            </h2>
+            <p class="text-xs text-slate-300">총괄이와 검수이가 1차 검토를 마친 핵심 결과물입니다. 아래에서 바로 확인하고 승인/반려하세요.</p>
+          </div>
+        </div>
+        <button onclick="setFeedFilter('pending')"
+          class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 font-black text-xs shrink-0 transition">
+          컨펌 대기만 보기
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== 4. WORK & CONFIRMATION FEED ==================== -->
+    <section id="feedSection" class="space-y-4">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-black text-white flex items-center gap-2">
+            <i data-lucide="activity" class="w-5 h-5 text-cyan-400"></i>
+            실시간 작업 & 컨펌 피드
+          </h2>
+          <p class="text-xs text-slate-400">결과물 미리보기(영상/썸네일/기획안/4채널 업로드) 및 검수이 학습 로그를 확인하세요.</p>
+        </div>
+
+        <!-- Filter Tabs -->
+        <div class="flex items-center gap-1 bg-navy-900 p-1 rounded-xl border border-slate-800 overflow-x-auto max-w-full">
+          <button onclick="setFeedFilter('all')" id="tab-all" class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition">전체</button>
+          <button onclick="setFeedFilter('pending')" id="tab-pending" class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition flex items-center gap-1">
+            컨펌 필요 <span id="tabPendingBadge" class="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">0</span>
+          </button>
+          <button onclick="setFeedFilter('working')" id="tab-working" class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition">진행 중</button>
+          <button onclick="setFeedFilter('done')" id="tab-done" class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition">완료</button>
+          <button onclick="setFeedFilter('learning')" id="tab-learning" class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition">검수이 학습로그</button>
+        </div>
+      </div>
+
+      <!-- Feed Container -->
+      <div id="feedContainer" class="space-y-3"></div>
+    </section>
+  </main>
+
+  <!-- ==================== 5. FIXED BOTTOM VOICE & CHAT COMMAND BAR ==================== -->
+  <footer class="fixed bottom-0 inset-x-0 z-40 bg-navy-950/95 backdrop-blur-lg border-t border-cyan-500/25 px-3 py-2.5">
+    <div class="max-w-6xl mx-auto flex items-center gap-2">
+      <!-- Voice Input (ko-KR) -->
+      <button id="voiceBtn" onclick="toggleVoiceInput()" title="음성으로 지시하기 (한국어)"
+        class="p-3 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-700 text-cyan-400 transition shrink-0">
+        <i data-lucide="mic" class="w-5 h-5"></i>
+      </button>
+
+      <!-- Target Agent Select (Dynamic) -->
+      <select id="targetAgentSelect" aria-label="지시할 비서 선택"
+        class="bg-navy-900 border border-slate-700 text-xs sm:text-sm font-bold text-amber-300 rounded-xl px-2.5 py-3 focus:outline-none focus:border-cyan-400 shrink-0 max-w-[125px] sm:max-w-[165px]">
+      </select>
+
+      <!-- Command Text Input -->
+      <input id="commandInput" type="text" placeholder="말하거나 입력해서 지시하세요 (예: 이번 주 이풋볼 에픽 리뷰 기획해줘)"
+        onkeydown="if(event.key==='Enter') submitCommand()"
+        class="flex-1 min-w-0 bg-navy-900 border border-slate-700 rounded-xl px-3.5 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+
+      <!-- Send Button -->
+      <button id="sendCmdBtn" onclick="submitCommand()"
+        class="px-4 py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-navy-950 font-black text-sm flex items-center gap-1.5 shadow-lg shadow-cyan-500/20 transition shrink-0">
+        <i data-lucide="send" class="w-4 h-4"></i>
+        <span class="hidden sm:inline">지시</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- ==================== MODAL 1: RECRUIT NEW AGENT ==================== -->
+  <div id="recruitModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4">
+    <div class="bg-navy-900 border border-cyan-500/40 rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto shadow-2xl">
+      <div class="sticky top-0 z-10 bg-navy-900/95 backdrop-blur px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <h3 class="text-base sm:text-lg font-black text-white flex items-center gap-2">
+          <i data-lucide="user-plus" class="w-5 h-5 text-cyan-400"></i>
+          새 AI 비서 영입
+        </h3>
+        <button onclick="closeModal('recruitModal')" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="recruitForm" onsubmit="handleRecruitSubmit(event)" class="p-5 space-y-4 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-slate-300 mb-1">비서 이름 *</label>
+            <input id="recName" required type="text" placeholder="예: 쇼츠이, 번역이, 라이브이"
+              class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-cyan-400" />
+          </div>
+          <div>
+            <label class="block font-bold text-slate-300 mb-1">포지션</label>
+            <select id="recPos" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-cyan-400">
+              <option value="SUB">SUB (교체 명단 / 확장 스쿼드)</option>
+              <option value="CF">CF (공격수)</option>
+              <option value="LWF">LWF (좌측 윙)</option>
+              <option value="RWF">RWF (우측 윙)</option>
+              <option value="AMF">AMF (공격형 미드필더)</option>
+              <option value="CMF">CMF (중앙 미드필더)</option>
+              <option value="DMF">DMF (수비형 미드필더)</option>
+              <option value="CB">CB (센터백)</option>
+              <option value="GK">GK (골키퍼)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block font-bold text-slate-300 mb-1">카드 등급 테마</label>
+            <select id="recTier" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-cyan-400">
+              <option value="epic">Epic 골드</option>
+              <option value="showtime">Show Time 퍼플</option>
+              <option value="bigtime" selected>Big Time 시안</option>
+              <option value="highlight">Highlight 블루</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-300 mb-1">능력치 (OVR 80~105)</label>
+            <input id="recOvr" type="number" min="80" max="105" value="93"
+              class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-cyan-400" />
+          </div>
+          <div class="col-span-2 sm:col-span-1">
+            <label class="block font-bold text-slate-300 mb-1">실행 환경 태그</label>
+            <select id="recEnv" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-cyan-400">
+              <option value="클라우드 AI">클라우드 AI</option>
+              <option value="게임컴">게임컴</option>
+              <option value="송출컴">송출컴</option>
+              <option value="로컬 스크립트">로컬 스크립트</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-slate-300 mb-1">권한 레벨</label>
+            <select id="recPerm" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-cyan-400">
+              <option value="자율 실행">자율 실행</option>
+              <option value="총괄이 컨펌" selected>총괄이 컨펌</option>
+              <option value="묘캣 최종 컨펌">묘캣 최종 컨펌</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-300 mb-1">카드 커스텀 이미지 (선택)</label>
+            <button type="button" onclick="document.getElementById('recruitImageInput').click()"
+              class="w-full py-2.5 px-3 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-700 text-cyan-300 font-bold flex items-center justify-center gap-1.5">
+              <i data-lucide="camera" class="w-4 h-4"></i>
+              <span id="recImgLabel">이미지 선택하기</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-300 mb-1">역할 설명 *</label>
+          <input id="recRole" required type="text" placeholder="예: 본편 영상에서 핵심 30초 숏츠 컷을 자동 추출하고 자막을 생성합니다."
+            class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-cyan-400" />
+        </div>
+
+        <div>
+          <label class="block font-bold text-amber-300 mb-1">시스템 프롬프트 (실제 AI API 전달용) *</label>
+          <textarea id="recPrompt" required rows="3" placeholder="너는 이풋볼 묘캣 유튜브 채널의 전문 AI 비서다. 지시를 받으면 구체적인 실행안과 결과물을 한국어로 보고해라."
+            class="w-full bg-navy-950 border border-slate-700 rounded-xl p-3 text-white focus:outline-none focus:border-amber-400"></textarea>
+        </div>
+
+        <button type="submit"
+          class="w-full py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-navy-950 font-black text-sm transition">
+          스쿼드에 영입 완료
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: AGENT DETAIL & EDIT ==================== -->
+  <div id="agentModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4">
+    <div class="bg-navy-900 border border-cyan-500/40 rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto shadow-2xl">
+      <div class="sticky top-0 z-10 bg-navy-900/95 backdrop-blur px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span id="modalAgentPos" class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-xs font-black">CM</span>
+          <h3 id="modalAgentName" class="text-base sm:text-lg font-black text-white">총괄이</h3>
+          <span id="modalAgentOvr" class="text-xs font-black text-amber-400">OVR 99</span>
+        </div>
+        <button onclick="closeModal('agentModal')" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 text-xs">
+        <!-- Top Profile Row -->
+        <div class="flex items-start gap-4">
+          <div id="modalAgentAvatar" class="w-20 h-24 rounded-xl overflow-hidden border border-cyan-500/40 bg-navy-950 shrink-0 flex items-center justify-center"></div>
+          <div class="flex-1 space-y-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span id="modalAgentStatusPill" class="px-2 py-0.5 rounded-full text-[11px] font-bold border"></span>
+              <span id="modalAgentEnvBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-cyan-300 border border-slate-700"></span>
+            </div>
+            <p id="modalAgentTask" class="text-slate-200 font-medium bg-navy-950/80 border border-slate-800 rounded-lg p-2"></p>
+            <div class="flex flex-wrap gap-1.5">
+              <button id="modalUploadImgBtn" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 font-bold flex items-center gap-1">
+                <i data-lucide="camera" class="w-3.5 h-3.5"></i> 이미지 변경
+              </button>
+              <button onclick="upgradeAgentOvr()" class="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold flex items-center gap-1">
+                <i data-lucide="trending-up" class="w-3.5 h-3.5"></i> 스킬 업그레이드 (+1 OVR)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Editable Fields -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-slate-300 mb-1">권한 레벨</label>
+            <select id="editAgentPerm" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-white">
+              <option value="자율 실행">자율 실행</option>
+              <option value="총괄이 컨펌">총괄이 컨펌</option>
+              <option value="묘캣 최종 컨펌">묘캣 최종 컨펌</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-300 mb-1">실행 환경 태그</label>
+            <select id="editAgentEnv" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-white">
+              <option value="클라우드 AI">클라우드 AI</option>
+              <option value="게임컴">게임컴</option>
+              <option value="송출컴">송출컴</option>
+              <option value="로컬 스크립트">로컬 스크립트</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-300 mb-1">역할 설명</label>
+          <input id="editAgentRole" type="text" class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3 py-2 text-white" />
+        </div>
+
+        <div>
+          <label class="block font-bold text-amber-300 mb-1">시스템 프롬프트 (API 전송용)</label>
+          <textarea id="editAgentPrompt" rows="4" class="w-full bg-navy-950 border border-slate-700 rounded-xl p-3 text-slate-200 focus:outline-none focus:border-amber-400"></textarea>
+        </div>
+
+        <div class="flex items-center gap-2 pt-1">
+          <button onclick="saveAgentEdits()" class="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-navy-950 font-black transition">
+            변경 사항 저장
+          </button>
+          <button id="deleteOrResetAgentBtn" onclick="deleteOrResetAgent()" class="px-4 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 font-bold transition">
+            기본값 복원
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 3: ENGINE INTEGRATION HUB (3 TABS) ==================== -->
+  <div id="engineModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4">
+    <div class="bg-navy-900 border border-cyan-500/40 rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl">
+      <div class="sticky top-0 z-10 bg-navy-900/95 backdrop-blur px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <h3 class="text-base sm:text-lg font-black text-white flex items-center gap-2">
+          <i data-lucide="cpu" class="w-5 h-5 text-cyan-400"></i>
+          AI API & 로컬 백엔드 연동 허브
+        </h3>
+        <button onclick="closeModal('engineModal')" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Modal Tabs -->
+      <div class="px-5 pt-4 flex gap-1.5 border-b border-slate-800 pb-3 overflow-x-auto">
+        <button onclick="switchEngineTab('mode')" id="engTab-mode" class="px-3 py-1.5 rounded-lg text-xs font-black bg-cyan-500 text-navy-950 whitespace-nowrap">1. 연동 모드 설정</button>
+        <button onclick="switchEngineTab('schema')" id="engTab-schema" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-navy-800 whitespace-nowrap">2. 개발자 / n8n 규격서</button>
+        <button onclick="switchEngineTab('sync')" id="engTab-sync" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-navy-800 whitespace-nowrap">3. 백업 & 기기 동기화</button>
+      </div>
+
+      <!-- TAB 1: Mode Config -->
+      <div id="engPanel-mode" class="p-5 space-y-4 text-xs">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <button type="button" onclick="selectEngineMode('simulation')" id="modeBtn-simulation" class="p-2.5 rounded-xl border font-bold text-center transition">🎮 시뮬레이션</button>
+          <button type="button" onclick="selectEngineMode('gemini')" id="modeBtn-gemini" class="p-2.5 rounded-xl border font-bold text-center transition">✨ Gemini API</button>
+          <button type="button" onclick="selectEngineMode('claude')" id="modeBtn-claude" class="p-2.5 rounded-xl border font-bold text-center transition">🧠 Claude API</button>
+          <button type="button" onclick="selectEngineMode('webhook')" id="modeBtn-webhook" class="p-2.5 rounded-xl border font-bold text-center transition">🔗 로컬/n8n</button>
+        </div>
+
+        <!-- Simulation Info -->
+        <div id="cfg-simulation" class="bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-1.5">
+          <div class="font-bold text-emerald-400">시뮬레이션 모드 (API 키 불필요)</div>
+          <p class="text-slate-300 leading-relaxed">외부 서버 없이도 총괄이의 업무 분배, 비서 간 상태 전환, 미디어 컨펌 및 검수이 학습 흐름을 즉시 체험할 수 있습니다.</p>
+        </div>
+
+        <!-- Gemini Config -->
+        <div id="cfg-gemini" class="hidden bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="font-bold text-cyan-300">Google Gemini REST API 직접 연동</div>
+          <div>
+            <label class="block text-slate-400 mb-1">Gemini API Key</label>
+            <input id="geminiApiKey" type="password" placeholder="AIzaSy..." class="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">모델명</label>
+            <input id="geminiModel" type="text" value="gemini-2.5-flash" class="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+          </div>
+        </div>
+
+        <!-- Claude Config -->
+        <div id="cfg-claude" class="hidden bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="font-bold text-purple-300">Anthropic Claude API 연동</div>
+          <p class="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2.5">
+            ⚠️ 브라우저에서 Anthropic 공식 엔드포인트를 직접 호출하면 CORS 정책에 의해 차단될 수 있습니다. 로컬 프록시 서버나 n8n/Cloudflare Worker 프록시 URL을 입력해 사용하세요.
+          </p>
+          <div>
+            <label class="block text-slate-400 mb-1">Claude API Key</label>
+            <input id="claudeApiKey" type="password" placeholder="sk-ant-..." class="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-slate-400 mb-1">모델명</label>
+              <input id="claudeModel" type="text" value="claude-3-5-sonnet-latest" class="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">프록시 / 엔드포인트 URL</label>
+              <input id="claudeEndpoint" type="text" value="https://api.anthropic.com/v1/messages" class="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Local PC / n8n Webhook Config -->
+        <div id="cfg-webhook" class="hidden bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="font-bold text-emerald-300">로컬 PC (FastAPI) / n8n Webhook 연동</div>
+          <div>
+            <label class="block text-slate-400 mb-1">Webhook URL</label>
+            <input id="webhookUrl" type="text" placeholder="http://localhost:5678/webhook/myocat-squad" class="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">인증 헤더 (선택, 예: Bearer my-secret-token)</label>
+            <input id="webhookAuth" type="text" placeholder="Bearer ..." class="w-full bg-navy-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+          </div>
+          <button type="button" onclick="testWebhookPing()" class="px-3.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold">
+            🔌 연결 테스트 (Ping)
+          </button>
+        </div>
+
+        <button onclick="saveEngineSettings()" class="w-full py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-navy-950 font-black text-sm transition">
+          엔진 연동 설정 저장
+        </button>
+      </div>
+
+      <!-- TAB 2: Developer / n8n JSON Schema -->
+      <div id="engPanel-schema" class="hidden p-5 space-y-4 text-xs">
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-bold text-cyan-300">1) 지시 요청 페이로드 (POST → Webhook)</span>
+            <button onclick="copySchemaText('schemaCommand')" class="px-2.5 py-1 rounded-lg bg-navy-800 hover:bg-navy-700 text-cyan-300 font-bold">코드 복사</button>
+          </div>
+          <pre id="schemaCommand" class="bg-navy-950 border border-slate-800 rounded-xl p-3 overflow-x-auto text-[11px] text-emerald-300 font-mono">{
+  "event": "agent_command",
+  "timestamp": "2026-11-26T18:52:00+09:00",
+  "targetAgent": {
+    "id": "chonggwal",
+    "name": "총괄이",
+    "env": "클라우드 AI",
+    "systemPrompt": "너는 이풋볼 묘캣 스쿼드의 주장 총괄이다..."
+  },
+  "command": "이번 주 신규 에픽 메시 리뷰 영상 기획하고 편집 준비해줘"
+}</pre>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="font-bold text-amber-300">2) 최종 컨펌 / 반려 결과 페이로드 (POST → Webhook)</span>
+            <button onclick="copySchemaText('schemaConfirm')" class="px-2.5 py-1 rounded-lg bg-navy-800 hover:bg-navy-700 text-amber-300 font-bold">코드 복사</button>
+          </div>
+          <pre id="schemaConfirm" class="bg-navy-950 border border-slate-800 rounded-xl p-3 overflow-x-auto text-[11px] text-amber-200 font-mono">{
+  "event": "confirmation_decision",
+  "itemId": "item-video-1",
+  "decision": "approved", // "approved" | "rejected"
+  "feedback": "인트로 컷 전환 속도 아주 좋습니다. 바로 올림이에게 전달하세요.",
+  "nextStep": "publish_queue"
+}</pre>
+        </div>
+      </div>
+
+      <!-- TAB 3: Backup & Sync -->
+      <div id="engPanel-sync" class="hidden p-5 space-y-4 text-xs">
+        <p class="text-slate-300 leading-relaxed">
+          PC에서 세팅한 커스텀 비서, 시스템 프롬프트, 검수이 학습 로그, API URL 설정을 JSON 파일로 내보내어 폰이나 태블릿에서 그대로 불러올 수 있습니다.
+        </p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button onclick="exportAllData()" class="py-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 font-black flex items-center justify-center gap-2">
+            <i data-lucide="download" class="w-4 h-4"></i> 전체 데이터 내보내기 (JSON)
+          </button>
+          <button onclick="document.getElementById('importJsonInput').click()" class="py-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-black flex items-center justify-center gap-2">
+            <i data-lucide="upload" class="w-4 h-4"></i> JSON 파일 불러오기
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: MEDIA PREVIEW & CONFIRMATION ==================== -->
+  <div id="previewModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-4">
+    <div class="bg-navy-900 border border-amber-500/45 rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl">
+      <div class="sticky top-0 z-10 bg-navy-900/95 backdrop-blur px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <span id="previewBadge" class="inline-block px-2 py-0.5 rounded text-[10px] font-black bg-amber-500/20 text-amber-300 mb-1">컨펌 요청</span>
+          <h3 id="previewTitle" class="text-sm sm:text-base font-black text-white truncate">미리보기</h3>
+        </div>
+        <button onclick="closeModal('previewModal')" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white shrink-0">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div id="previewBody" class="p-5 space-y-4"></div>
+
+      <!-- Decision Area -->
+      <div id="previewDecisionArea" class="p-5 pt-0 space-y-3 border-t border-slate-800/80">
+        <div class="pt-4">
+          <label for="rejectReasonInput" class="block text-xs font-bold text-slate-300 mb-1.5">
+            피드백 / 수정 반려 사유 (반려 시 '검수이 학습 로그'에 자동 누적됩니다)
+          </label>
+          <input id="rejectReasonInput" type="text" placeholder="예: 썸네일 폰트를 더 크게 키우고 노란색 외곽선을 넣어주세요"
+            class="w-full bg-navy-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <button onclick="handleConfirmationDecision('rejected')"
+            class="py-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/50 text-rose-300 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 transition">
+            ↩️ 수정 반려
+          </button>
+          <button onclick="handleConfirmationDecision('approved')"
+            class="py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-400 hover:to-cyan-400 text-navy-950 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 transition">
+            ✅ 최종 컨펌(승인)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TOAST CONTAINER ==================== -->
+  <div id="toastContainer" class="fixed top-16 right-4 z-50 space-y-2 max-w-xs w-full pointer-events-none"></div>
+
+  <!-- ==================== JAVASCRIPT ==================== -->
+  <script>
+    // =========================================================================
+    // 1. DEFAULT DATA & LOCALSTORAGE KEYS
+    // =========================================================================
+    const STORE_KEY = 'myocat_squad_v2_state';
+
+    const DEFAULT_AGENTS = [
+      {
+        id: 'dizan', name: '디잔이', pos: 'LWF', tier: 'bigtime', ovr: 95, env: '클라우드 AI', perm: '묘캣 최종 컨펌',
+        emoji: '🎨', status: '컨펌요청', isDefault: true,
+        role: '썸네일 디자인, 편집 그래픽·폰트 피드백 및 협업',
+        systemPrompt: '너는 이풋볼 묘캣 유튜브의 수석 디자이너 디잔이다. 모바일에서도 1초 만에 읽히는 고대비 썸네일과 깔끔한 그래픽 피드백을 제안해라.',
+        currentTask: '에픽 메시 리뷰 썸네일 A/B 시안 제작 완료 → 묘캣님 컨펌 대기'
+      },
+      {
+        id: 'pyeonjip', name: '편집이', pos: 'CF', tier: 'bigtime', ovr: 97, env: '게임컴', perm: '묘캣 최종 컨펌',
+        emoji: '🎬', status: '컨펌요청', isDefault: true,
+        role: '게임컴/송출컴 로컬 소스 및 뮤팟 소스 활용 영상 편집, 트렌드 반영',
+        systemPrompt: '너는 이풋볼 묘캣의 메인 영상 편집자 편집이다. 게임컴의 뮤팟 효과음과 최신 숏폼 트렌드를 반영해 리텐션이 높은 편집안을 구성해라.',
+        currentTask: '에픽 메시 5연승 하이라이트 4K 최종본 렌더링 완료 → 컨펌 요청'
+      },
+      {
+        id: 'ollim', name: '올림이', pos: 'RWF', tier: 'showtime', ovr: 94, env: '송출컴', perm: '묘캣 최종 컨펌',
+        emoji: '🚀', status: '컨펌요청', isDefault: true,
+        role: '유튜브·티스토리·틱톡·인스타 최적화 업로드 및 해시태그 관리',
+        systemPrompt: '너는 멀티채널 배포 담당 올림이다. 유튜브, 티스토리, 틱톡, 인스타 각각에 최적화된 제목, 본문, 해시태그를 작성하고 승인 전엔 비공개 예약을 유지해라.',
+        currentTask: '4개 채널(유튜브/티스토리/틱톡/인스타) 예약 발행 대기열 세팅 완료'
+      },
+      {
+        id: 'gihwek', name: '기획이', pos: 'AMF', tier: 'showtime', ovr: 96, env: '클라우드 AI', perm: '총괄이 컨펌',
+        emoji: '🎯', status: '컨펌요청', isDefault: true,
+        role: '묘캣 유튜브 콘텐츠 기획, 채널 성장 전략, 비서 스킬 업데이트',
+        systemPrompt: '너는 이풋볼 묘캣 채널의 전략 기획자 기획이다. 최신 패치 메타와 시청자 니즈를 분석해 조회수가 터지는 기획안과 초반 5초 후킹을 작성해라.',
+        currentTask: 'v4.3 무과금 종결 스쿼드 TOP 5 기획안 작성 완료'
+      },
+      {
+        id: 'chonggwal', name: '총괄이', pos: 'CM', tier: 'epic', ovr: 99, env: '클라우드 AI', perm: '자율 실행',
+        emoji: '👑', status: '작업중', isDefault: true, isCaptain: true,
+        role: '전체 비서 조율, 자동 컨펌 판단, 능력 업그레이드 관리, 최종 보고',
+        systemPrompt: '너는 묘캣 AI 스쿼드의 주장 총괄이다. 묘캣님의 지시를 받으면 기획이, 검색이, 디잔이, 편집이, 검수이, 올림이에게 업무를 분배하고 핵심만 보고해라.',
+        currentTask: '스쿼드 전체 작업 조율 및 묘캣님 최종 컨펌 대기 항목 모니터링 중'
+      },
+      {
+        id: 'geomsaek', name: '검색이', pos: 'DMF', tier: 'highlight', ovr: 95, env: '클라우드 AI', perm: '자율 실행',
+        emoji: '🔍', status: '작업중', isDefault: true,
+        role: '전 세계 이풋볼 정보·루머·무료 편집 소스·레퍼런스 수집',
+        systemPrompt: '너는 글로벌 이풋볼 정보 수집가 검색이다. 해외 패치노트, 루머, 무료(CC0) 편집 소스 및 디자인 레퍼런스를 신속하게 찾아 정리해라.',
+        currentTask: '해외 이풋볼 커뮤니티 신규 에픽 팩 유출 및 무료 효과음 수집 중'
+      },
+      {
+        id: 'geomsu', name: '검수이', pos: 'CB', tier: 'highlight', ovr: 96, env: '로컬 스크립트', perm: '총괄이 컨펌',
+        emoji: '✅', status: '대기중', isDefault: true,
+        role: '영상/썸네일/게시물 퀄리티 검수, 묘캣 컨펌 패턴 학습',
+        systemPrompt: '너는 냉철한 품질 검수관 검수이다. 묘캣님의 과거 반려 사유와 기준을 바탕으로 영상/썸네일/글의 완성도를 채점하고 미달 시 반려해라.',
+        currentTask: '편집본 1차 검수 통과(95점) · 묘캣님 피드백 학습 대기 중'
+      }
+    ];
+
+    const DEFAULT_FEED = [
+      {
+        id: 'item-video-1', type: 'video', requiresConfirm: true, status: 'pending',
+        route: '편집이 → 검수이 통과(95점) → 총괄이',
+        title: '[영상 최종본] 신형 에픽 메시 체감 리뷰 & 랭킹전 5연승 하이라이트',
+        summary: '로컬 뮤팟 효과음 적용 및 디잔이 자막 크기 피드백 반영 완료. 하단 플레이어에서 타임라인을 직접 확인하세요.',
+        time: '방금 전',
+        meta: { duration: '08:24', resolution: '4K 60fps' }
+      },
+      {
+        id: 'item-thumb-1', type: 'thumbnail', requiresConfirm: true, status: 'pending',
+        route: '디잔이 → 검수이 통과 → 총괄이',
+        title: '[썸네일 A/B 시안] 에픽 메시 리뷰 메인 썸네일 선택',
+        summary: 'A안(에픽 골드 임팩트)과 B안(스탯 비교 강조) 중 최종 적용할 시안을 선택 후 컨펌해주세요.',
+        time: '7분 전',
+        meta: {
+          selected: 'A',
+          options: [
+            { key: 'A', label: 'A안 · 임팩트 중심 (예상 CTR 9.6%)', headline: '밸런스 붕괴?!', subline: '신형 에픽 메시 실전 체감', badge: 'OVR 105', grad: 'from-amber-500 via-rose-600 to-navy-950' },
+            { key: 'B', label: 'B안 · 스탯 비교 중심 (예상 CTR 8.9%)', headline: '드리블 99 실화?', subline: '구버전 vs 신버전 완벽 비교', badge: 'VS 비교', grad: 'from-cyan-500 via-blue-700 to-navy-950' }
+          ]
+        }
+      },
+      {
+        id: 'item-plan-1', type: 'document', requiresConfirm: true, status: 'pending',
+        route: '검색이 → 기획이 → 총괄이',
+        title: '[콘텐츠 기획안] v4.3 패치 이후 무과금 유저 필수 스쿼드 TOP 5',
+        summary: '검색이가 수집한 해외 메타 데이터를 기반으로 작성한 차주 핵심 기획안입니다.',
+        time: '20분 전',
+        meta: {
+          points: [
+            '초반 5초 후킹: "에픽 없어도 디비전1 가는 무과금 1티어 5명 바로 공개합니다"',
+            '포지션별 가성비 종결 선수 5인 실전 클립 + 추천 육성 스탯표 제공',
+            '참고 자료: 일본/유럽 이풋볼 랭커 픽률 데이터 14건 (검색이 수집)'
+          ]
+        }
+      },
+      {
+        id: 'item-pub-1', type: 'publish', requiresConfirm: true, status: 'pending',
+        route: '총괄이 → 올림이 (안전 예약 대기)',
+        title: '[업로드 대기열] 4개 채널 동시 예약 발행 승인 요청',
+        summary: '유튜브, 티스토리, 틱톡, 인스타 채널별 맞춤 문구와 해시태그 세팅이 완료되었습니다.',
+        time: '32분 전',
+        meta: {
+          channels: {
+            youtube: { title: '[이풋볼] 신형 에픽 메시 실전 체감 리뷰! 진짜 사기인가요?', body: '안녕하세요 묘캣입니다! 오늘은 신규 에픽 메시 5연승 하이라이트와 추천 육성법을 정리했습니다.', tags: '#이풋볼 #이풋볼묘캣 #에픽메시 #efootball' },
+            tistory: { title: '이풋볼 신형 에픽 메시 추천 육성법 및 스탯 총정리', body: '공격 센스 92, 드리블 99 세팅 기준 실전 체감 분석 포스팅 초안입니다.', tags: '이풋볼 공략, 메시 육성법, 묘캣' },
+            tiktok: { title: '이풋볼 신형 메시 더블터치 원더골 ⚽🔥', body: '이 체감 실화냐고 ㅋㅋㅋ 풀영상은 유튜브 묘캣 채널에서!', tags: '#이풋볼 #efootball #축구게임 #숏츠' },
+            instagram: { title: '신형 에픽 메시 OVR 105 실전 하이라이트 릴스', body: '오늘 오후 6시 본편 업로드 예정! 여러분의 메시 육성법은 댓글로!', tags: '#이풋볼묘캣 #에픽메시 #이풋볼릴스' }
+          }
+        }
+      }
+    ];
+
+    const DEFAULT_LEARNING_LOGS = [
+      { id: 'learn-1', time: '어제 21:10', itemTitle: '지난주 랭킹전 하이라이트', reason: '해설 목소리가 BGM에 묻히지 않도록 중반부 BGM 볼륨을 -3dB 낮출 것.' },
+      { id: 'learn-2', time: '3일 전', itemTitle: '무과금 선수 추천 썸네일', reason: '모바일에서 글씨가 작게 보이므로 핵심 키워드는 3단어 이내, 굵은 노란색 강조 적용.' }
+    ];
+
+    // Global State
+    let state = {
+      agents: [],
+      images: {},
+      feed: [],
+      learningLogs: [],
+      engine: {
+        mode: 'simulation',
+        geminiKey: '',
+        geminiModel: 'gemini-2.5-flash',
+        claudeKey: '',
+        claudeModel: 'claude-3-5-sonnet-latest',
+        claudeEndpoint: 'https://api.anthropic.com/v1/messages',
+        webhookUrl: 'http://localhost:5678/webhook/myocat-squad',
+        webhookAuth: ''
+      },
+      soundEnabled: true
+    };
+
+    let currentFilter = 'all';
+    let activeAgentId = null;
+    let activeFeedItemId = null;
+    let uploadTargetAgentId = null;
+    let tempRecruitImage = null;
+    let videoAnimFrame = null;
+    let videoIsPlaying = false;
+    let videoProgress = 0;
+
+    // =========================================================================
+    // 2. PERSISTENCE (LOAD / SAVE)
+    // =========================================================================
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state.agents = Array.isArray(parsed.agents) && parsed.agents.length ? parsed.agents : structuredClone(DEFAULT_AGENTS);
+          state.images = parsed.images || {};
+          state.feed = Array.isArray(parsed.feed) ? parsed.feed : structuredClone(DEFAULT_FEED);
+          state.learningLogs = Array.isArray(parsed.learningLogs) ? parsed.learningLogs : structuredClone(DEFAULT_LEARNING_LOGS);
+          state.engine = Object.assign(state.engine, parsed.engine || {});
+          state.soundEnabled = parsed.soundEnabled !== undefined ? parsed.soundEnabled : true;
+        } else {
+          state.agents = structuredClone(DEFAULT_AGENTS);
+          state.feed = structuredClone(DEFAULT_FEED);
+          state.learningLogs = structuredClone(DEFAULT_LEARNING_LOGS);
+        }
+      } catch (e) {
+        state.agents = structuredClone(DEFAULT_AGENTS);
+        state.feed = structuredClone(DEFAULT_FEED);
+        state.learningLogs = structuredClone(DEFAULT_LEARNING_LOGS);
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      } catch (e) {
+        showToast('저장 공간이 부족합니다. 이미지 크기를 줄이거나 오래된 로그를 정리해주세요.', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 3. WEB AUDIO API BEEP SOUND
+    // =========================================================================
+    function playBeep(type = 'notify') {
+      if (!state.soundEnabled) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.type = type === 'success' ? 'sine' : 'triangle';
+        osc.frequency.setValueAtTime(type === 'success' ? 880 : 660, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(type === 'success' ? 1174 : 520, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.19);
+      } catch {}
+    }
+
+    function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      saveState();
+      updateHeaderUI();
+      showToast(state.soundEnabled ? '알림 효과음이 켜졌습니다.' : '알림 효과음이 꺼졌습니다.', 'info');
+      if (state.soundEnabled) playBeep('success');
+    }
+
+    // =========================================================================
+    // 4. RENDER HEADER, SQUAD PITCH & DROPDOWN
+    // =========================================================================
+    function updateHeaderUI() {
+      const modeLabels = {
+        simulation: { text: '시뮬레이션 모드', cls: 'text-emerald-400', dot: 'bg-emerald-400' },
+        gemini: { text: 'Gemini API 연동', cls: 'text-cyan-400', dot: 'bg-cyan-400' },
+        claude: { text: 'Claude API 연동', cls: 'text-purple-400', dot: 'bg-purple-400' },
+        webhook: { text: '로컬/n8n Webhook', cls: 'text-amber-400', dot: 'bg-amber-400' }
+      };
+      const m = modeLabels[state.engine.mode] || modeLabels.simulation;
+      document.getElementById('headerEngineBadge').innerHTML = `
+        <span class="w-1.5 h-1.5 rounded-full ${m.dot} animate-pulse"></span>
+        <span class="${m.cls}">${m.text}</span>
+      `;
+      const soundBtn = document.getElementById('soundToggleBtn');
+      soundBtn.innerHTML = state.soundEnabled
+        ? '<i data-lucide="volume-2" class="w-4 h-4 text-cyan-400"></i>'
+        : '<i data-lucide="volume-x" class="w-4 h-4 text-slate-500"></i>';
+      lucide.createIcons();
+    }
+
+    function getStatusStyle(status) {
+      switch (status) {
+        case '작업중': return 'bg-cyan-500/20 text-cyan-300 border-cyan-500/45';
+        case '컨펌요청': return 'bg-amber-500/20 text-amber-300 border-amber-500/60 animate-pulse';
+        case '완료': return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/45';
+        default: return 'bg-slate-700/60 text-slate-300 border-slate-600/60';
+      }
+    }
+
+    function getTierClass(tier) {
+      if (tier === 'epic') return 'tier-epic';
+      if (tier === 'showtime') return 'tier-showtime';
+      if (tier === 'bigtime') return 'tier-bigtime';
+      return 'tier-highlight';
+    }
+
+    function createAgentCardHTML(agent) {
+      const savedImg = state.images[agent.id];
+      const tierCls = getTierClass(agent.tier);
+      const statusCls = getStatusStyle(agent.status);
+      const ovrColor = agent.tier === 'epic' ? 'text-amber-300' : agent.tier === 'showtime' ? 'text-purple-300' : 'text-cyan-300';
+
+      const portrait = savedImg
+        ? `<img src="${savedImg}" alt="${agent.name}" class="w-full h-full object-cover" />`
+        : `<div class="w-full h-full flex flex-col items-center justify-center bg-navy-950/70">
+             <span class="text-2xl sm:text-3xl select-none">${agent.emoji || '🤖'}</span>
+             <span class="text-[8px] font-bold text-slate-400 mt-1">${agent.env}</span>
+           </div>`;
+
+      return `
+        <div onclick="openAgentModal('${agent.id}')" class="ef-card ${tierCls} w-full max-w-[138px] mx-auto rounded-xl p-1.5 sm:p-2 cursor-pointer select-none">
+          <div class="flex items-center justify-between mb-1 px-0.5">
+            <div class="flex items-baseline gap-1">
+              <span class="text-xs sm:text-sm font-black ${ovrColor}">${agent.ovr}</span>
+              <span class="text-[9px] sm:text-[10px] font-bold text-slate-200">${agent.pos}</span>
+            </div>
+            <button type="button" onclick="event.stopPropagation(); triggerImageUpload('${agent.id}')" title="카드 이미지 변경"
+              class="p-1 rounded-md bg-navy-950/75 hover:bg-cyan-500 hover:text-navy-950 text-slate-300 border border-slate-700/80 transition">
+              <i data-lucide="camera" class="w-3 h-3"></i>
+            </button>
+          </div>
+
+          <div class="relative w-full aspect-[4/4.2] rounded-lg overflow-hidden border border-white/15 mb-1.5 bg-navy-950">
+            ${portrait}
+            ${agent.isCaptain ? '<span class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-amber-400 text-navy-950 text-[8px] font-black shadow">CAPTAIN</span>' : ''}
+            ${agent.status === '컨펌요청' ? '<span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-rose-400/50 animate-ping"></span>' : ''}
+          </div>
+
+          <div class="text-center space-y-1">
+            <div class="text-xs sm:text-sm font-black text-white truncate">${agent.name}</div>
+            <div class="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-bold border ${statusCls}">
+              ${agent.status}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSquadPitch() {
+      const rowAttack = document.getElementById('row-attack');
+      const rowMid = document.getElementById('row-mid');
+      const rowDef = document.getElementById('row-def');
+      const rowBench = document.getElementById('row-bench');
+      rowAttack.innerHTML = '';
+      rowMid.innerHTML = '';
+      rowDef.innerHTML = '';
+      rowBench.innerHTML = '';
+
+      let benchCount = 0;
+      let totalPower = 0;
+
+      state.agents.forEach((agent, idx) => {
+        totalPower += Number(agent.ovr || 90) * 4.7;
+        const html = createAgentCardHTML(agent);
+
+        // Place default 7 on pitch, or match position if room; SUB and overflow go to bench
+        if (agent.pos === 'SUB' || (!agent.isDefault && idx >= 7)) {
+          rowBench.insertAdjacentHTML('beforeend', html);
+          benchCount++;
+        } else if (['LWF', 'CF', 'RWF'].includes(agent.pos)) {
+          rowAttack.insertAdjacentHTML('beforeend', html);
+        } else if (['AMF', 'CM', 'CMF', 'DMF'].includes(agent.pos)) {
+          rowMid.insertAdjacentHTML('beforeend', html);
+        } else {
+          rowDef.insertAdjacentHTML('beforeend', `<div class="w-28 sm:w-36">${html}</div>`);
+        }
+      });
+
+      document.getElementById('teamPowerBadge').textContent = `팀 파워 ${Math.round(totalPower).toLocaleString()}`;
+      const benchSec = document.getElementById('benchSection');
+      if (benchCount > 0) {
+        benchSec.classList.remove('hidden');
+        document.getElementById('benchCountText').textContent = `${benchCount}명`;
+      } else {
+        benchSec.classList.add('hidden');
+      }
+
+      // Update Bottom Command Dropdown
+      const sel = document.getElementById('targetAgentSelect');
+      const prevVal = sel.value;
+      sel.innerHTML = `<option value="all">🌐 전체 스쿼드</option>` + state.agents.map(a =>
+        `<option value="${a.id}">${a.emoji || '🤖'} ${a.name} (${a.pos})</option>`
+      ).join('');
+      if (prevVal && [...sel.options].some(o => o.value === prevVal)) {
+        sel.value = prevVal;
+      } else {
+        sel.value = 'chonggwal';
+      }
+
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 5. IMAGE UPLOAD (CARD & RECRUIT)
+    // =========================================================================
+    function resizeImageToDataUrl(file, callback) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const maxDim = 280;
+          let w = img.width, h = img.height;
+          if (w > h && w > maxDim) { h = (h * maxDim) / w; w = maxDim; }
+          else if (h > maxDim) { w = (w * maxDim) / h; h = maxDim; }
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          callback(canvas.toDataURL('image/jpeg', 0.8));
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function triggerImageUpload(agentId) {
+      uploadTargetAgentId = agentId;
+      const input = document.getElementById('cardImageInput');
+      input.value = '';
+      input.click();
+    }
+
+    document.getElementById('cardImageInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file || !uploadTargetAgentId) return;
+      resizeImageToDataUrl(file, (dataUrl) => {
+        state.images[uploadTargetAgentId] = dataUrl;
+        saveState();
+        renderSquadPitch();
+        if (activeAgentId === uploadTargetAgentId) openAgentModal(activeAgentId);
+        showToast('카드 아트워크 이미지가 저장되었습니다!', 'success');
+      });
+    });
+
+    document.getElementById('recruitImageInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      resizeImageToDataUrl(file, (dataUrl) => {
+        tempRecruitImage = dataUrl;
+        document.getElementById('recImgLabel').textContent = '이미지 선택 완료 ✓';
+      });
+    });
+
+    // =========================================================================
+    // 6. RECRUIT & EDIT AGENT MODALS
+    // =========================================================================
+    function openRecruitModal() {
+      tempRecruitImage = null;
+      document.getElementById('recruitForm').reset();
+      document.getElementById('recImgLabel').textContent = '이미지 선택하기';
+      openModal('recruitModal');
+    }
+
+    function handleRecruitSubmit(e) {
+      e.preventDefault();
+      const newId = 'custom-' + Date.now();
+      const newAgent = {
+        id: newId,
+        name: document.getElementById('recName').value.trim(),
+        pos: document.getElementById('recPos').value,
+        tier: document.getElementById('recTier').value,
+        ovr: Math.min(105, Math.max(80, parseInt(document.getElementById('recOvr').value, 10) || 90)),
+        env: document.getElementById('recEnv').value,
+        perm: document.getElementById('recPerm').value,
+        emoji: '⚡',
+        status: '대기중',
+        isDefault: false,
+        role: document.getElementById('recRole').value.trim(),
+        systemPrompt: document.getElementById('recPrompt').value.trim(),
+        currentTask: '스쿼드 영입 완료 · 지시 대기 중'
+      };
+      state.agents.push(newAgent);
+      if (tempRecruitImage) state.images[newId] = tempRecruitImage;
+      saveState();
+      renderSquadPitch();
+      closeModal('recruitModal');
+      playBeep('success');
+      showToast(`새 AI 비서 '${newAgent.name}' 영입 완료!`, 'success');
+    }
+
+    function openAgentModal(agentId) {
+      activeAgentId = agentId;
+      const agent = state.agents.find(a => a.id === agentId);
+      if (!agent) return;
+
+      document.getElementById('modalAgentPos').textContent = agent.pos;
+      document.getElementById('modalAgentName').textContent = agent.name + (agent.isCaptain ? ' (주장)' : '');
+      document.getElementById('modalAgentOvr').textContent = `OVR ${agent.ovr}`;
+      document.getElementById('modalAgentTask').textContent = agent.currentTask || '대기 중';
+
+      const statusEl = document.getElementById('modalAgentStatusPill');
+      statusEl.className = `px-2 py-0.5 rounded-full text-[11px] font-bold border ${getStatusStyle(agent.status)}`;
+      statusEl.textContent = agent.status;
+      document.getElementById('modalAgentEnvBadge').textContent = agent.env;
+
+      const avatar = document.getElementById('modalAgentAvatar');
+      avatar.innerHTML = state.images[agent.id]
+        ? `<img src="${state.images[agent.id]}" class="w-full h-full object-cover" />`
+        : `<span class="text-4xl">${agent.emoji || '🤖'}</span>`;
+
+      document.getElementById('modalUploadImgBtn').onclick = () => triggerImageUpload(agent.id);
+      document.getElementById('editAgentPerm').value = agent.perm;
+      document.getElementById('editAgentEnv').value = agent.env;
+      document.getElementById('editAgentRole').value = agent.role;
+      document.getElementById('editAgentPrompt').value = agent.systemPrompt;
+
+      const delBtn = document.getElementById('deleteOrResetAgentBtn');
+      delBtn.textContent = agent.isDefault ? '기본값 복원' : '비서 방출(삭제)';
+
+      openModal('agentModal');
+    }
+
+    function upgradeAgentOvr() {
+      const agent = state.agents.find(a => a.id === activeAgentId);
+      if (!agent) return;
+      if (agent.ovr >= 105) {
+        showToast('이미 최대 능력치(OVR 105)에 도달했습니다!', 'info');
+        return;
+      }
+      agent.ovr += 1;
+      saveState();
+      renderSquadPitch();
+      openAgentModal(agent.id);
+      playBeep('success');
+      showToast(`${agent.name} 스킬 업그레이드! OVR ${agent.ovr} 달성`, 'success');
+    }
+
+    function saveAgentEdits() {
+      const agent = state.agents.find(a => a.id === activeAgentId);
+      if (!agent) return;
+      agent.perm = document.getElementById('editAgentPerm').value;
+      agent.env = document.getElementById('editAgentEnv').value;
+      agent.role = document.getElementById('editAgentRole').value.trim();
+      agent.systemPrompt = document.getElementById('editAgentPrompt').value.trim();
+      saveState();
+      renderSquadPitch();
+      closeModal('agentModal');
+      showToast(`${agent.name} 설정이 저장되었습니다.`, 'success');
+    }
+
+    function deleteOrResetAgent() {
+      const idx = state.agents.findIndex(a => a.id === activeAgentId);
+      if (idx === -1) return;
+      const agent = state.agents[idx];
+      if (agent.isDefault) {
+        const def = DEFAULT_AGENTS.find(d => d.id === agent.id);
+        state.agents[idx] = structuredClone(def);
+        delete state.images[agent.id];
+        showToast(`${agent.name}가 기본값으로 복원되었습니다.`, 'info');
+      } else {
+        state.agents.splice(idx, 1);
+        delete state.images[agent.id];
+        showToast(`${agent.name}가 스쿼드에서 방출되었습니다.`, 'warning');
+      }
+      saveState();
+      renderSquadPitch();
+      closeModal('agentModal');
+    }
+
+    // =========================================================================
+    // 7. ENGINE INTEGRATION HUB (TABS, PING, EXPORT/IMPORT)
+    // =========================================================================
+    function openEngineModal() {
+      document.getElementById('geminiApiKey').value = state.engine.geminiKey || '';
+      document.getElementById('geminiModel').value = state.engine.geminiModel || 'gemini-2.5-flash';
+      document.getElementById('claudeApiKey').value = state.engine.claudeKey || '';
+      document.getElementById('claudeModel').value = state.engine.claudeModel || 'claude-3-5-sonnet-latest';
+      document.getElementById('claudeEndpoint').value = state.engine.claudeEndpoint || 'https://api.anthropic.com/v1/messages';
+      document.getElementById('webhookUrl').value = state.engine.webhookUrl || '';
+      document.getElementById('webhookAuth').value = state.engine.webhookAuth || '';
+      selectEngineMode(state.engine.mode);
+      switchEngineTab('mode');
+      openModal('engineModal');
+    }
+
+    function switchEngineTab(tab) {
+      ['mode', 'schema', 'sync'].forEach(t => {
+        document.getElementById(`engPanel-${t}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`engTab-${t}`);
+        btn.className = t === tab
+          ? 'px-3 py-1.5 rounded-lg text-xs font-black bg-cyan-500 text-navy-950 whitespace-nowrap'
+          : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-navy-800 whitespace-nowrap';
+      });
+    }
+
+    function selectEngineMode(mode) {
+      state.engine.mode = mode;
+      ['simulation', 'gemini', 'claude', 'webhook'].forEach(m => {
+        document.getElementById(`cfg-${m}`).classList.toggle('hidden', m !== mode);
+        const btn = document.getElementById(`modeBtn-${m}`);
+        btn.className = m === mode
+          ? 'p-2.5 rounded-xl border border-cyan-400 bg-cyan-500/20 text-cyan-200 font-black text-center transition'
+          : 'p-2.5 rounded-xl border border-slate-700 bg-navy-950 text-slate-400 font-bold text-center hover:border-slate-500 transition';
+      });
+    }
+
+    function saveEngineSettings() {
+      state.engine.geminiKey = document.getElementById('geminiApiKey').value.trim();
+      state.engine.geminiModel = document.getElementById('geminiModel').value.trim() || 'gemini-2.5-flash';
+      state.engine.claudeKey = document.getElementById('claudeApiKey').value.trim();
+      state.engine.claudeModel = document.getElementById('claudeModel').value.trim() || 'claude-3-5-sonnet-latest';
+      state.engine.claudeEndpoint = document.getElementById('claudeEndpoint').value.trim();
+      state.engine.webhookUrl = document.getElementById('webhookUrl').value.trim();
+      state.engine.webhookAuth = document.getElementById('webhookAuth').value.trim();
+      saveState();
+      updateHeaderUI();
+      closeModal('engineModal');
+      showToast('엔진 연동 설정이 저장되었습니다!', 'success');
+    }
+
+    async function testWebhookPing() {
+      const url = document.getElementById('webhookUrl').value.trim();
+      const auth = document.getElementById('webhookAuth').value.trim();
+      if (!url) return showToast('Webhook URL을 먼저 입력해주세요.', 'warning');
+      showToast('웹훅 서버에 Ping 전송 중...', 'info');
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (auth) headers['Authorization'] = auth;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ event: 'ping', source: 'myocat_ai_squad_v2', timestamp: new Date().toISOString() })
+        });
+        if (res.ok) showToast(`연결 성공! (HTTP ${res.status})`, 'success');
+        else showToast(`서버 응답 오류 (HTTP ${res.status})`, 'error');
+      } catch (err) {
+        showToast('연결 실패: 로컬 서버 실행 여부 및 CORS 설정을 확인하세요.', 'error');
+      }
+    }
+
+    function copySchemaText(elId) {
+      const text = document.getElementById(elId).textContent;
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('JSON 규격서가 클립보드에 복사되었습니다!', 'success');
+    }
+
+    function exportAllData() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `myocat_ai_squad_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('전체 스쿼드 백업 파일(JSON)을 내보냈습니다.', 'success');
+    }
+
+    document.getElementById('importJsonInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const imported = JSON.parse(ev.target.result);
+          if (!imported.agents) throw new Error('Invalid format');
+          state = Object.assign(state, imported);
+          saveState();
+          renderSquadPitch();
+          renderFeed();
+          updateHeaderUI();
+          closeModal('engineModal');
+          showToast('백업 데이터를 성공적으로 불러왔습니다!', 'success');
+        } catch {
+          showToast('올바른 묘캣 스쿼드 JSON 파일이 아닙니다.', 'error');
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    // =========================================================================
+    // 8. FEED RENDERING & FILTERING
+    // =========================================================================
+    function setFeedFilter(filter) {
+      currentFilter = filter;
+      ['all', 'pending', 'working', 'done', 'learning'].forEach(f => {
+        const btn = document.getElementById(`tab-${f}`);
+        if (!btn) return;
+        btn.className = f === filter
+          ? 'px-3 py-1.5 rounded-lg text-xs font-black bg-cyan-500 text-navy-950 whitespace-nowrap transition flex items-center gap-1'
+          : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-navy-800 whitespace-nowrap transition flex items-center gap-1';
+      });
+      renderFeed();
+    }
+
+    function getPendingCount() {
+      return state.feed.filter(i => i.requiresConfirm && i.status === 'pending').length;
+    }
+
+    function renderFeed() {
+      const pendingCount = getPendingCount();
+      document.getElementById('headerPendingCount').textContent = pendingCount;
+      document.getElementById('tabPendingBadge').textContent = pendingCount;
+      document.getElementById('bannerPendingCount').textContent = pendingCount;
+      document.getElementById('confirmBannerSection').classList.toggle('hidden', pendingCount === 0);
+
+      const container = document.getElementById('feedContainer');
+
+      // Special Tab: 검수이 학습 로그
+      if (currentFilter === 'learning') {
+        if (!state.learningLogs.length) {
+          container.innerHTML = `<div class="bg-navy-900/60 border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">아직 누적된 검수이 학습 로그가 없습니다.</div>`;
+          return;
+        }
+        container.innerHTML = state.learningLogs.map(log => `
+          <div class="bg-navy-900/90 border border-purple-500/30 rounded-2xl p-4 space-y-1.5">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-bold">🧠 검수이 학습 완료</span>
+              <span class="text-slate-500">${log.time}</span>
+            </div>
+            <div class="text-xs font-bold text-white">대상: ${log.itemTitle}</div>
+            <p class="text-xs text-amber-200 bg-navy-950 border border-slate-800 rounded-lg p-2.5">반영된 기준: "${log.reason}"</p>
+          </div>
+        `).join('');
+        return;
+      }
+
+      const sorted = [...state.feed].sort((a, b) => ((b.requiresConfirm && b.status === 'pending') ? 1 : 0) - ((a.requiresConfirm && a.status === 'pending') ? 1 : 0));
+      const filtered = sorted.filter(item => {
+        if (currentFilter === 'pending') return item.requiresConfirm && item.status === 'pending';
+        if (currentFilter === 'working') return item.status === 'working' || item.status === 'info';
+        if (currentFilter === 'done') return item.status === 'approved' || item.status === 'rejected';
+        return true;
+      });
+
+      if (!filtered.length) {
+        container.innerHTML = `<div class="bg-navy-900/60 border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">해당 필터에 표시할 작업이 없습니다.</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(item => {
+        const isPending = item.requiresConfirm && item.status === 'pending';
+        let badge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300">협업 로그</span>`;
+        if (isPending) badge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/50">🚨 최종 컨펌 필요</span>`;
+        else if (item.status === 'approved') badge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">✅ 최종 승인됨</span>`;
+        else if (item.status === 'rejected') badge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">↩️ 수정 반려됨</span>`;
+
+        const hasPreview = ['video', 'thumbnail', 'document', 'publish', 'ai_response'].includes(item.type);
+        const btnLabel = item.type === 'video' ? '영상 플레이어 열기' : item.type === 'thumbnail' ? '썸네일 A/B 비교' : item.type === 'document' ? '기획안 상세 보기' : item.type === 'publish' ? '4채널 업로드 미리보기' : 'AI 응답 전문 보기';
+
+        return `
+          <article class="bg-navy-900/90 rounded-2xl p-4 transition ${isPending ? 'confirm-glow' : 'border border-slate-800/90'}">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                ${badge}
+                <span class="text-[11px] font-bold text-cyan-400">${item.route}</span>
+              </div>
+              <span class="text-[11px] text-slate-500">${item.time}</span>
+            </div>
+            <h3 class="text-sm sm:text-base font-bold text-white">${item.title}</h3>
+            <p class="text-xs text-slate-300 mt-1.5 leading-relaxed whitespace-pre-line">${item.summary}</p>
+            ${item.feedback ? `<div class="mt-2 px-3 py-2 rounded-lg bg-navy-950 border border-slate-800 text-xs text-amber-200"><strong>묘캣님 피드백:</strong> ${item.feedback}</div>` : ''}
+            ${hasPreview ? `
+              <button onclick="openPreviewModal('${item.id}')"
+                class="mt-3 w-full sm:w-auto px-4 py-2 rounded-xl ${isPending ? 'bg-amber-500 hover:bg-amber-400 text-navy-950 font-black' : 'bg-navy-800 hover:bg-navy-700 text-cyan-300 font-bold border border-slate-700'} text-xs flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="eye" class="w-4 h-4"></i>
+                ${isPending ? `${btnLabel} 및 컨펌` : btnLabel}
+              </button>` : ''}
+          </article>
+        `;
+      }).join('');
+
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 9. MEDIA PREVIEW MODAL (VIDEO SCRUB, THUMB A/B, DOC, 4-CHANNEL PUBLISH)
+    // =========================================================================
+    function openPreviewModal(itemId) {
+      activeFeedItemId = itemId;
+      const item = state.feed.find(i => i.id === itemId);
+      if (!item) return;
+
+      document.getElementById('previewBadge').textContent = item.route;
+      document.getElementById('previewTitle').textContent = item.title;
+      document.getElementById('rejectReasonInput').value = '';
+      document.getElementById('previewDecisionArea').classList.toggle('hidden', !(item.requiresConfirm && item.status === 'pending'));
+
+      const body = document.getElementById('previewBody');
+
+      if (item.type === 'video') {
+        body.innerHTML = `
+          <div class="space-y-3">
+            <div class="relative rounded-xl overflow-hidden bg-black border border-slate-700 aspect-video">
+              <canvas id="mockVideoCanvas" class="w-full h-full block"></canvas>
+              <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/95 to-transparent p-3 space-y-2">
+                <div class="flex items-center gap-2.5">
+                  <button onclick="toggleCanvasVideo()" id="videoPlayBtn" class="w-8 h-8 rounded-full bg-cyan-500 text-navy-950 flex items-center justify-center shrink-0">
+                    <i data-lucide="pause" class="w-4 h-4 fill-current"></i>
+                  </button>
+                  <input id="videoScrubber" type="range" min="0" max="100" value="0" oninput="scrubVideo(this.value)"
+                    class="flex-1 accent-cyan-400 cursor-pointer h-1.5" />
+                  <span class="text-[11px] font-mono text-slate-300">${item.meta?.duration || '08:24'}</span>
+                </div>
+              </div>
+            </div>
+            <div class="bg-navy-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-300">
+              <strong class="text-cyan-400">오디오 웨이브폼 & 싱크:</strong> 뮤팟 임팩트 SFX 및 해설 보이스 밸런스 검수 완료 (4K 60fps).
+            </div>
+          </div>`;
+        setTimeout(() => initCanvasVideo(), 40);
+      } else if (item.type === 'thumbnail') {
+        body.innerHTML = `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            ${item.meta.options.map(opt => `
+              <div onclick="selectThumbOption('${item.id}', '${opt.key}')"
+                class="cursor-pointer rounded-xl p-2 border-2 transition ${item.meta.selected === opt.key ? 'border-amber-400 bg-amber-500/10' : 'border-slate-700 bg-navy-950'}">
+                <div class="aspect-video rounded-lg bg-gradient-to-br ${opt.grad} p-3 flex flex-col justify-between">
+                  <div class="flex justify-between"><span class="px-2 py-0.5 rounded bg-black/70 text-amber-300 text-[10px] font-black">${opt.badge}</span><span class="text-xl">⚽🔥</span></div>
+                  <div><div class="text-lg font-black text-white">${opt.headline}</div><div class="text-xs font-bold text-amber-200">${opt.subline}</div></div>
+                </div>
+                <div class="mt-2 flex items-center justify-between text-xs px-1">
+                  <span class="font-bold text-white">${opt.label}</span>
+                  <span class="font-black ${item.meta.selected === opt.key ? 'text-amber-400' : 'text-slate-500'}">${item.meta.selected === opt.key ? '선택됨 ✓' : '선택'}</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>`;
+      } else if (item.type === 'document') {
+        body.innerHTML = `
+          <div class="bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-2.5 text-xs text-slate-200">
+            <div class="font-bold text-emerald-400">기획안 핵심 포인트</div>
+            ${item.meta.points.map(p => `<div class="bg-navy-900 border border-slate-800 rounded-lg p-2.5">▸ ${p}</div>`).join('')}
+          </div>`;
+      } else if (item.type === 'publish') {
+        const ch = item.meta.channels;
+        body.innerHTML = `
+          <div class="space-y-3 text-xs">
+            <div class="flex gap-1.5 overflow-x-auto pb-1">
+              <button onclick="renderPubChannel('youtube')" class="pub-tab px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 font-bold">YouTube</button>
+              <button onclick="renderPubChannel('tistory')" class="pub-tab px-3 py-1.5 rounded-lg bg-navy-800 text-slate-300 font-bold">Tistory</button>
+              <button onclick="renderPubChannel('tiktok')" class="pub-tab px-3 py-1.5 rounded-lg bg-navy-800 text-slate-300 font-bold">TikTok</button>
+              <button onclick="renderPubChannel('instagram')" class="pub-tab px-3 py-1.5 rounded-lg bg-navy-800 text-slate-300 font-bold">Instagram</button>
+            </div>
+            <div id="pubChannelBox" class="bg-navy-950 border border-slate-800 rounded-xl p-4 space-y-2"></div>
+          </div>`;
+        window._activePubChannels = ch;
+        renderPubChannel('youtube');
+      } else {
+        body.innerHTML = `<div class="bg-navy-950 border border-slate-800 rounded-xl p-4 text-xs text-slate-200 whitespace-pre-line leading-relaxed">${item.fullText || item.summary}</div>`;
+      }
+
+      openModal('previewModal');
+    }
+
+    function renderPubChannel(key) {
+      const data = window._activePubChannels?.[key];
+      if (!data) return;
+      document.getElementById('pubChannelBox').innerHTML = `
+        <div class="text-cyan-400 font-bold uppercase">${key} 업로드 미리보기</div>
+        <div class="font-black text-white text-sm">${data.title}</div>
+        <p class="text-slate-300 leading-relaxed">${data.body}</p>
+        <div class="text-amber-300 font-bold">${data.tags}</div>
+      `;
+    }
+
+    function selectThumbOption(itemId, key) {
+      const item = state.feed.find(i => i.id === itemId);
+      if (!item) return;
+      item.meta.selected = key;
+      saveState();
+      openPreviewModal(itemId);
+    }
+
+    // Canvas Video + Audio Waveform Visualization
+    function initCanvasVideo() {
+      const canvas = document.getElementById('mockVideoCanvas');
+      if (!canvas) return;
+      canvas.width = 640; canvas.height = 360;
+      videoProgress = 0; videoIsPlaying = true;
+      drawVideoFrame();
+    }
+    function toggleCanvasVideo() {
+      videoIsPlaying = !videoIsPlaying;
+      const btn = document.getElementById('videoPlayBtn');
+      if (btn) {
+        btn.innerHTML = videoIsPlaying ? '<i data-lucide="pause" class="w-4 h-4 fill-current"></i>' : '<i data-lucide="play" class="w-4 h-4 fill-current"></i>';
+        lucide.createIcons();
+      }
+      if (videoIsPlaying) drawVideoFrame();
+    }
+    function scrubVideo(val) {
+      videoProgress = Number(val);
+      if (!videoIsPlaying) drawSingleVideoFrame();
+    }
+    function stopCanvasVideo() {
+      videoIsPlaying = false;
+      if (videoAnimFrame) cancelAnimationFrame(videoAnimFrame);
+    }
+    function drawSingleVideoFrame() {
+      const canvas = document.getElementById('mockVideoCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height, t = videoProgress / 100;
+
+      ctx.fillStyle = '#062018';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(20, 20, w - 40, h - 40);
+
+      // Animated Ball
+      const bx = 80 + t * (w - 160);
+      const by = h / 2 - 20 + Math.sin(t * Math.PI * 5) * 45;
+      ctx.beginPath(); ctx.arc(bx, by, 10, 0, Math.PI * 2);
+      ctx.fillStyle = '#fbbf24'; ctx.fill();
+
+      // Audio Waveform Bars
+      for (let i = 0; i < 36; i++) {
+        const barH = 8 + Math.abs(Math.sin(t * 25 + i * 0.6)) * 28;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(0,240,255,0.55)' : 'rgba(16,185,129,0.55)';
+        ctx.fillRect(40 + i * 16, h - 95 - barH / 2, 8, barH);
+      }
+
+      ctx.fillStyle = '#00f0ff';
+      ctx.font = 'bold 14px "Noto Sans KR", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('묘캣: "신형 에픽 메시 더블터치 체감 미쳤는데요?!"', w / 2, h - 115);
+    }
+    function drawVideoFrame() {
+      if (!videoIsPlaying) return;
+      videoProgress = (videoProgress + 0.3) % 100;
+      const scrub = document.getElementById('videoScrubber');
+      if (scrub) scrub.value = Math.floor(videoProgress);
+      drawSingleVideoFrame();
+      videoAnimFrame = requestAnimationFrame(drawVideoFrame);
+    }
+
+    // =========================================================================
+    // 10. CONFIRMATION DECISION + WEBHOOK + 검수이 LEARNING LOG
+    // =========================================================================
+    async function handleConfirmationDecision(decision) {
+      const item = state.feed.find(i => i.id === activeFeedItemId);
+      if (!item) return;
+
+      const reason = document.getElementById('rejectReasonInput').value.trim();
+      item.status = decision;
+      if (reason) item.feedback = reason;
+
+      if (decision === 'rejected') {
+        state.learningLogs.unshift({
+          id: 'learn-' + Date.now(),
+          time: '방금 전',
+          itemTitle: item.title,
+          reason: reason || '완성도 기준 미달로 재작업 요청'
+        });
+      }
+
+      state.feed.unshift({
+        id: 'log-' + Date.now(),
+        type: 'collab',
+        requiresConfirm: false,
+        status: decision,
+        route: decision === 'approved' ? '묘캣님 승인 → 올림이/다음 단계 이관' : '묘캣님 반려 → 검수이 학습 & 담당 비서 재작업',
+        title: decision === 'approved' ? `✅ 최종 승인 완료: ${item.title}` : `↩️ 수정 반려: ${item.title}`,
+        summary: decision === 'approved'
+          ? '총괄이가 다음 파이프라인 단계로 즉시 이관했습니다.'
+          : `반려 사유("${reason || '수정 필요'}")가 검수이 학습 로그에 자동 기록되었습니다.`,
+        time: '방금 전'
+      });
+
+      saveState();
+      closeModal('previewModal');
+      renderFeed();
+      playBeep(decision === 'approved' ? 'success' : 'notify');
+      showToast(decision === 'approved' ? '최종 승인 완료!' : '수정 반려 및 검수이 학습 완료!', decision === 'approved' ? 'success' : 'warning');
+
+      // Send to Webhook if configured
+      if (state.engine.mode === 'webhook' && state.engine.webhookUrl) {
+        try {
+          const headers = { 'Content-Type': 'application/json' };
+          if (state.engine.webhookAuth) headers['Authorization'] = state.engine.webhookAuth;
+          await fetch(state.engine.webhookUrl, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ event: 'confirmation_decision', itemId: item.id, decision, feedback: reason })
+          });
+        } catch {}
+      }
+    }
+
+    // =========================================================================
+    // 11. VOICE & CHAT COMMAND EXECUTION (SIMULATION / GEMINI / CLAUDE / WEBHOOK)
+    // =========================================================================
+    let recognition = null, isRecording = false;
+
+    function toggleVoiceInput() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return showToast('현재 브라우저는 음성 인식을 지원하지 않습니다. Chrome/Edge를 이용해주세요.', 'warning');
+      if (isRecording && recognition) { recognition.stop(); return; }
+
+      recognition = new SR();
+      recognition.lang = 'ko-KR';
+      const btn = document.getElementById('voiceBtn');
+      recognition.onstart = () => {
+        isRecording = true;
+        btn.classList.add('recording-pulse', 'bg-rose-500/20', 'border-rose-500', 'text-rose-400');
+        showToast('듣고 있습니다... 말씀해주세요!', 'info');
+      };
+      recognition.onresult = (e) => {
+        document.getElementById('commandInput').value = e.results[0][0].transcript;
+        showToast('음성 인식 완료!', 'success');
+      };
+      recognition.onend = () => {
+        isRecording = false;
+        btn.classList.remove('recording-pulse', 'bg-rose-500/20', 'border-rose-500', 'text-rose-400');
+      };
+      recognition.start();
+    }
+
+    async function submitCommand() {
+      const input = document.getElementById('commandInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+
+      const targetId = document.getElementById('targetAgentSelect').value;
+      const targetAgent = state.agents.find(a => a.id === targetId) || state.agents.find(a => a.id === 'chonggwal') || state.agents[0];
+
+      // Log command
+      state.feed.unshift({
+        id: 'cmd-' + Date.now(),
+        type: 'collab',
+        requiresConfirm: false,
+        status: 'working',
+        route: `묘캣님 → ${targetId === 'all' ? '전체 스쿼드' : targetAgent.name}`,
+        title: `🎙️ "${text}"`,
+        summary: `${state.engine.mode.toUpperCase()} 모드로 지시를 실행합니다...`,
+        time: '방금 전'
+      });
+      targetAgent.status = '작업중';
+      targetAgent.currentTask = `지시 수행 중: "${text}"`;
+      saveState();
+      renderSquadPitch();
+      renderFeed();
+
+      if (state.engine.mode === 'simulation') {
+        runSimulationSequence(targetAgent, text);
+      } else if (state.engine.mode === 'gemini') {
+        await callGeminiAPI(targetAgent, text);
+      } else if (state.engine.mode === 'claude') {
+        await callClaudeAPI(targetAgent, text);
+      } else if (state.engine.mode === 'webhook') {
+        await callWebhookAPI(targetAgent, text);
+      }
+    }
+
+    function runSimulationSequence(targetAgent, text) {
+      setTimeout(() => {
+        targetAgent.status = '컨펌요청';
+        state.feed.unshift({
+          id: 'sim-res-' + Date.now(),
+          type: 'ai_response',
+          requiresConfirm: true,
+          status: 'pending',
+          route: `${targetAgent.name} → 총괄이 검토 → 묘캣님`,
+          title: `[시뮬레이션 결과] "${text.slice(0, 24)}..." 실행안 보고`,
+          summary: `${targetAgent.name}가 지시 사항을 분석하여 초안을 완성했습니다. 최종 컨펌 시 다음 비서에게 즉시 전달됩니다.`,
+          fullText: `[${targetAgent.name} 실행 보고서]\n\n지시 내용: ${text}\n\n1. 핵심 실행 전략 수립 완료\n2. 관련 비서(검색이/디잔이/편집이) 협업 체크리스트 배정\n3. 묘캣님 최종 승인 즉시 제작 파이프라인 가동`,
+          time: '방금 전'
+        });
+        saveState();
+        renderSquadPitch();
+        renderFeed();
+        playBeep('notify');
+        showToast(`${targetAgent.name}의 새로운 컨펌 요청이 도착했습니다!`, 'warning');
+      }, 1500);
+    }
+
+    async function callGeminiAPI(agent, promptText) {
+      if (!state.engine.geminiKey) {
+        showToast('Gemini API 키가 설정되지 않았습니다. 시뮬레이션으로 대체 실행합니다.', 'warning');
+        return runSimulationSequence(agent, promptText);
+      }
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${state.engine.geminiModel}:generateContent?key=${encodeURIComponent(state.engine.geminiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: agent.systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: promptText }] }]
+          })
+        });
+        const data = await res.json();
+        const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!reply) throw new Error(data?.error?.message || '응답 없음');
+
+        agent.status = '컨펌요청';
+        state.feed.unshift({
+          id: 'gem-' + Date.now(), type: 'ai_response', requiresConfirm: true, status: 'pending',
+          route: `✨ Gemini (${agent.name}) → 묘캣님`,
+          title: `[Gemini 응답] ${promptText.slice(0, 26)}`,
+          summary: reply.slice(0, 140) + (reply.length > 140 ? '...' : ''),
+          fullText: reply,
+          time: '방금 전'
+        });
+        saveState(); renderSquadPitch(); renderFeed(); playBeep('success');
+      } catch (err) {
+        showToast(`Gemini 호출 오류: ${err.message} (시뮬레이션으로 대체합니다)`, 'error');
+        runSimulationSequence(agent, promptText);
+      }
+    }
+
+    async function callClaudeAPI(agent, promptText) {
+      if (!state.engine.claudeKey || !state.engine.claudeEndpoint) {
+        showToast('Claude API 키 또는 프록시 URL을 확인하세요. 시뮬레이션으로 대체합니다.', 'warning');
+        return runSimulationSequence(agent, promptText);
+      }
+      try {
+        const res = await fetch(state.engine.claudeEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': state.engine.claudeKey,
+            'anthropic-version': '2023-06-01'
+          },
+          body: JSON.stringify({
+            model: state.engine.claudeModel,
+            max_tokens: 1024,
+            system: agent.systemPrompt,
+            messages: [{ role: 'user', content: promptText }]
+          })
+        });
+        const data = await res.json();
+        const reply = data?.content?.[0]?.text || JSON.stringify(data);
+        agent.status = '컨펌요청';
+        state.feed.unshift({
+          id: 'cld-' + Date.now(), type: 'ai_response', requiresConfirm: true, status: 'pending',
+          route: `🧠 Claude (${agent.name}) → 묘캣님`,
+          title: `[Claude 응답] ${promptText.slice(0, 26)}`,
+          summary: reply.slice(0, 140) + (reply.length > 140 ? '...' : ''),
+          fullText: reply,
+          time: '방금 전'
+        });
+        saveState(); renderSquadPitch(); renderFeed(); playBeep('success');
+      } catch (err) {
+        showToast('Claude 호출 실패 (CORS 또는 프록시 확인). 시뮬레이션으로 대체합니다.', 'error');
+        runSimulationSequence(agent, promptText);
+      }
+    }
+
+    async function callWebhookAPI(agent, promptText) {
+      if (!state.engine.webhookUrl) {
+        showToast('Webhook URL이 비어 있습니다. 시뮬레이션으로 대체합니다.', 'warning');
+        return runSimulationSequence(agent, promptText);
+      }
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (state.engine.webhookAuth) headers['Authorization'] = state.engine.webhookAuth;
+        const res = await fetch(state.engine.webhookUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            event: 'agent_command',
+            timestamp: new Date().toISOString(),
+            targetAgent: { id: agent.id, name: agent.name, env: agent.env, systemPrompt: agent.systemPrompt },
+            command: promptText
+          })
+        });
+        const text = await res.text();
+        agent.status = '컨펌요청';
+        state.feed.unshift({
+          id: 'wh-' + Date.now(), type: 'ai_response', requiresConfirm: true, status: 'pending',
+          route: `🔗 Webhook (${agent.name}) → 묘캣님`,
+          title: `[로컬/n8n 응답] ${promptText.slice(0, 26)}`,
+          summary: text.slice(0, 160) || '웹훅 전송 성공',
+          fullText: text,
+          time: '방금 전'
+        });
+        saveState(); renderSquadPitch(); renderFeed(); playBeep('success');
+      } catch {
+        showToast('로컬/n8n 웹훅 연결 실패. 시뮬레이션으로 대체합니다.', 'error');
+        runSimulationSequence(agent, promptText);
+      }
+    }
+
+    // =========================================================================
+    // 12. MODAL & TOAST UTILITIES
+    // =========================================================================
+    function openModal(id) {
+      const m = document.getElementById(id);
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+      lucide.createIcons();
+    }
+    function closeModal(id) {
+      const m = document.getElementById(id);
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+      if (id === 'previewModal') stopCanvasVideo();
+    }
+    function scrollToConfirmations() {
+      setFeedFilter('pending');
+      document.getElementById('feedSection').scrollIntoView({ behavior: 'smooth' });
+    }
+    function showToast(msg, type = 'info') {
+      const box = document.getElementById('toastContainer');
+      const styles = {
+        success: 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200',
+        warning: 'bg-amber-950/95 border-amber-500/60 text-amber-200',
+        error: 'bg-rose-950/95 border-rose-500/60 text-rose-200',
+        info: 'bg-navy-900/95 border-cyan-500/60 text-cyan-200'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-xs font-bold backdrop-blur-md transition-all duration-300 ${styles[type]}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => { el.classList.add('opacity-0', 'translate-x-4'); setTimeout(() => el.remove(), 300); }, 3200);
+    }
+
+    // =========================================================================
+    // INIT
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      updateHeaderUI();
+      renderSquadPitch();
+      setFeedFilter('all');
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+# ==============================================
+#  묘캣 AI 스쿼드 — 비서별 AI 모델 설정 (비용 절감)
+#
+#  light = 싸고 빠른 모델 (단순 검색 정리, 글 포맷팅)
+#  heavy = 똑똑한 모델   (총괄 판단, 기획, 검수)
+#
+#  바꾸고 싶으면 따옴표 안의 글자만 고치고 저장 → 서버 다시 시작.
+#  (Render 에서는 GitHub 에 올리면 자동으로 다시 배포됩니다.)
+# ==============================================
+
+[claude]
+light = "claude-haiku-5-5"     # 입력 100만 토큰당 약 $0.10
+heavy = "claude-sonnet-5-5"    # 입력 100만 토큰당 약 $2  (최고 성능이 필요하면 "claude-opus-5-5")
+
+[gemini]
+light = "gemini-flash-latest"
+heavy = "gemini-pro-latest"
+
+# Claude 생각 깊이: low / medium / high  (높을수록 꼼꼼하지만 비쌈)
+[effort]
+light = "low"
+heavy = "medium"
+
+# 비서별로 light / heavy 중 무엇을 쓸지
+[agents]
+chonggwal = "heavy"   # 총괄이 — 업무 분배, 최종 판단
+gihwek    = "heavy"   # 기획이 — 기획안
+geomsu    = "heavy"   # 검수이 — 품질 검수
+dijan     = "heavy"   # 디잔이 — 썸네일 시안 (비용을 더 줄이려면 light)
+pyeonjip  = "heavy"   # 편집이 — 편집 지시서 (비용을 더 줄이려면 light)
+geomsaek  = "light"   # 검색이 — 검색 결과 정리
+ollim     = "light"   # 올림이 — 채널별 게시글 포맷팅
+custom    = "light"   # 새로 영입한 커스텀 비서의 기본값 (비서 설정에서 따로 정할 수도 있음)

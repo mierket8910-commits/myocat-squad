@@ -1,0 +1,119 @@
+# 묘캣 AI 스쿼드 v3 — 백엔드 ↔ 화면 API 약속
+
+담당 분리 (서로의 파일은 수정하지 않는다)
+- **Claude**: `backend/` 폴더 전체 (server.py, .env.example, requirements.txt, 실행하기.bat)
+- **Antigravity**: `ai_v2_0.html` 그리고 새 폴더 `web/` (manifest.json, sw.js, 아이콘 등)
+  - 백엔드는 `web/` 안의 파일을 `/web/<파일명>` 주소로 그대로 내보낸다. `/manifest.json`, `/sw.js` 도 `web/` 안 파일로 연결된다.
+
+모든 주소는 같은 서버(기본 `http://<PC주소>:8000`)에서 나온다. 화면은 `location.origin` 을 기준으로 호출한다.
+
+## 인증
+- `.env` 의 `SQUAD_TOKEN` 이 비어 있지 않으면 모든 `/api/*` 와 `/media/*` 요청에 토큰이 필요하다.
+- 헤더 `Authorization: Bearer <토큰>` **또는** 주소 뒤 `?token=<토큰>` (video/img 태그용) 둘 다 허용.
+- 화면은 처음 접속 시 주소의 `?token=` 값을 localStorage 에 저장하고 이후 모든 호출에 붙인다.
+- 토큰이 틀리면 HTTP 401 `{"ok":false,"error":"..."}`.
+
+## 1. 상태
+`GET /api/health`
+```json
+{"ok":true,"provider":"claude","model":"claude-opus-5-5","apiKeyLoaded":true,
+ "authRequired":true,"lanUrls":["http://192.168.0.10:8000"],"notify":"ntfy|none","version":"3"}
+```
+
+## 2. 비서 카드 (PC·폰·태블릿이 같은 카드를 보도록 서버에 저장)
+`GET /api/agents` →
+```json
+{"agents":[{"id":"chonggwal","name":"총괄이","role":"주장 · 총괄","position":"CMF",
+  "ovr":90,"imageUrl":"/media/_cards/chonggwal.png?v=1732700000","status":"idle|working|waiting",
+  "currentTask":"검색이 결과 검토 중","systemPrompt":"..."}]}
+```
+비서 id 고정 7개: `chonggwal`(총괄이) `gihwek`(기획이) `pyeonjip`(편집이) `geomsu`(검수이) `dijan`(디잔이) `geomsaek`(검색이) `ollim`(올림이)
+`imageUrl` 이 빈 문자열이면 화면이 기본 카드 그림을 쓴다.
+
+`POST /api/agents/{id}/image` — multipart, 필드명 `file` (jpg/png/webp/gif, 8MB 이하) → `{"ok":true,"imageUrl":"..."}`
+`PUT /api/agents/{id}` — JSON `{"name"?, "role"?, "position"?, "ovr"?, "systemPrompt"?}` → `{"ok":true,"agent":{...}}`
+
+## 3. 지시 (채팅·음성 모두 이것 하나)
+`POST /api/command` JSON `{"command":"이번 주 갓겜 카드 영상 기획해줘","target":"chonggwal"}`
+- `target` 생략 또는 `chonggwal` → 총괄이가 필요한 비서만 골라 순서대로 일을 시킨다.
+- 다른 id → 그 비서 한 명만 일한다.
+- 즉시 응답 `{"ok":true,"jobId":"j_..."}` (AI 작업은 백그라운드에서 수 분 걸림)
+
+## 4. 피드 (화면은 5초마다 폴링)
+`GET /api/feed?since=<마지막으로 받은 seq 숫자>` →
+```json
+{"ok":true,"seq":42,"pendingOwner":2,
+ "items":[{
+   "seq":41,"id":"f_...","jobId":"j_...","time":"2026-11-27T10:00:00+09:00",
+   "from":"geomsu","to":"dijan",
+   "kind":"command|dispatch|research|plan|design|edit|review|upload|report|status|error",
+   "title":"썸네일 다시 만들어 주세요","text":"(본문, 일반 텍스트, 줄바꿈 포함)",
+   "media":[{"type":"image|video|audio|doc","url":"/media/...","name":"thumb_v2.png"}],
+   "confirm":null
+ }]}
+```
+- `from`/`to` 는 비서 id 또는 `"owner"`(묘캣님).
+`confirm` 값:
+- `null` — 그냥 진행 기록(비서끼리 주고받은 일).
+- `{"level":"owner","state":"pending"}` — **묘캣님이 직접 컨펌해야 함** (화면 맨 위 고정 + 빨간 배지 + 알림).
+- `{"level":"chonggwal","state":"auto_approved","reason":"위임 규칙: 기획안"}` — 총괄이가 위임받아 대신 승인함.
+- `{"level":"owner","state":"approved|rejected","feedback":"..."}` — 결정 끝.
+- `since` 를 생략하면 최근 200개. 같은 `id` 가 다시 오면(상태 변경, seq 는 새 번호) 화면은 기존 항목을 교체한다.
+
+`POST /api/feed/{id}/decision` JSON `{"decision":"approved|rejected","feedback":"반려 사유(선택)"}`
+→ `{"ok":true}`. 승인되면 총괄이가 다음 단계(예: 올림이 업로드 준비)를 이어서 진행한다. 반려 사유는 모든 비서의 기준으로 학습된다.
+
+## 5. 위임 규칙 ("이건 총괄이가 알아서 해")
+`GET /api/policy` / `PUT /api/policy`
+```json
+{"autoApprove":{"research":true,"plan":false,"design":false,"edit":false,"upload":false},
+ "notes":"썸네일은 노란 글씨 금지. 업로드는 무조건 내가 본다."}
+```
+- `true` 인 종류는 검수이 통과 시 총괄이가 대신 승인한다. `upload` 는 켤 때 화면에서 경고 한 번.
+- `notes` 는 모든 비서 프롬프트에 들어간다.
+
+## 6. 결과물 파일 (영상·이미지·기획안 바로 보기)
+- `GET /api/media?folder=<하위폴더>` → `{"folder":"outputs","folders":["outputs","sources"],"files":[{"name":"a.mp4","url":"/media/outputs/a.mp4","type":"video|image|audio|doc|other","size":123,"mtime":"..."}]}`
+- `GET /media/<경로>` — 파일 자체 (영상은 Range 지원 → `<video controls>` 로 재생/탐색 가능)
+- `POST /api/media/upload?folder=sources` multipart `file` — 폰에서 소스 올리기
+- 기획안 등 텍스트 결과물은 `.md` 로 저장되고 `type:"doc"` 으로 온다 → 화면은 `fetch` 해서 본문 표시.
+
+## 7. 알림
+- 백엔드: `.env` 에 `NTFY_TOPIC` 이 있으면 묘캣님 컨펌 대기 항목이 생길 때 ntfy 앱으로 푸시. (화면이 꺼져 있어도 폰에 옴)
+- 화면: 탭이 열려 있으면 `pendingOwner` 가 늘 때 Notification API + 진동 + 소리. (Notification 권한은 사용자가 버튼을 눌렀을 때만 요청)
+
+## 8. 구버전 호환
+`POST /webhook/myocat-squad` (ping / agent_command / confirmation_decision) 은 그대로 유지된다.
+
+---
+# v4 추가 (2026-11-27, 클라우드 배포 — 배포 방법은 DEPLOY_GUIDE.md)
+위 v3 약속은 모두 그대로 유지된다. 화면(ai_v2_0.html)은 고치지 않아도 클라우드에서 동작한다.
+
+## 인증 (PIN)
+- 서버 환경변수 `MYOCAT_PIN` 이 있으면 그것이 토큰이다. 화면의 기존 토큰 입력 창 = 잠금 화면.
+- 허용 방식: 헤더 `X-Myocat-Pin: <PIN>` / `Authorization: Bearer <PIN>` / 주소 `?token=<PIN>` (video·img 태그용).
+- 클라우드에서 PIN 이 없거나 6자 미만이면 모든 `/api/*` 가 503 (`"서버에 잠금 PIN(MYOCAT_PIN…)이 설정되지 않았습니다"`).
+- 같은 IP 에서 15분에 10번 틀리면 429 (`"PIN 을 여러 번 틀려 15분 동안 잠겼습니다."`) → 화면은 이 문구를 그대로 보여 주면 된다.
+- (화면 담당 참고) 토큰 창의 문구 `SQUAD_TOKEN` → `PIN` 으로 바꾸면 사용자가 덜 헷갈린다.
+
+## 새 주소
+| 주소 | 설명 |
+|---|---|
+| `GET /health` | Render 헬스체크 `{"ok":true,"status":"ok","version":"4"}` (인증 없음) |
+| `GET /api/squad` | `{agents:[...], policy:{...}, models:{provider, light, heavy}}` |
+| `PUT /api/squad` | 스쿼드 동기화 `{"agents":[{id?, name, role, position, ovr, systemPrompt, kind?, tier?}], "policy"?:{...}}` — 없는 id 는 커스텀 비서로 영입 (최대 8명) |
+| `POST /api/squad/agents` | 커스텀 비서 영입 `{name, systemPrompt, role?, position?, ovr?, kind?: research/plan/design/edit/upload, tier?: light/heavy}` |
+| `DELETE /api/squad/agents/{id}` | 커스텀 비서 방출 (기본 7명은 불가) |
+| `GET /api/review` | 묘캣님 컨펌 대기 목록 `{items:[...]}` |
+| `POST /api/review` | 컨펌/반려 `{"itemId":"f_...","decision":"approved|rejected","feedback":"..."}` (= `/api/feed/{id}/decision`) |
+
+## 바뀐 응답 필드
+- `GET /api/agents` 의 각 비서에 `kind`, `custom`(영입 비서면 true), `tier`(light/heavy), `model`(실제 쓰는 모델 이름) 추가. 커스텀 비서는 기본 7명 뒤에 온다.
+- `GET /api/health` 에 `version:"4"`, `models{light,heavy}`, `storage:"local|supabase"`, `cloud`, `pinConfigured`, `workerOnline`, `editPending` 추가.
+- 영상·이미지 `/media/...` 주소는 클라우드에서 **307 로 Supabase 서명 주소(1시간)** 로 넘어간다. `<video src>` 는 그대로 재생·탐색된다. `.md/.xml/.srt` 문서는 서버가 직접 글자로 준다(기존처럼 fetch).
+
+## 편집 작업 (PC 편집이 워커)
+- 편집이가 쓴 결과 끝의 `EDIT_JSON: {"title","clips":[{file,start,end,caption}]}` 로 편집 작업이 만들어진다 (피드 본문에서는 이 줄을 숨김).
+- 상태: `EDIT_PENDING`(편집 대기) → `EDITING`(편집 중) → `CONFIRM_PENDING`(컨펌 대기) → `APPROVED` / `REJECTED` (그 밖에 `FAILED`, `CANCELLED`)
+- 피드에 차례로 뜨는 항목: `편집 대기 (EDIT_PENDING): 컷 N개`(status) → `편집 중 (PC 워커)`(status) → `편집 미리보기 완료 — …`(kind `edit`, media = 미리보기 mp4 + Premiere xml + srt, confirm owner pending)
+- 워커 전용 (PIN 필요, 화면에서 쓸 일 없음): `GET /api/worker/jobs?status=EDIT_PENDING|all`, `POST /api/worker/jobs/{id}/claim`, `POST /api/worker/jobs/{id}/files`(multipart `file`), `POST /api/worker/jobs/{id}/complete {files, note}`, `POST /api/worker/jobs/{id}/fail {error}`, `POST /api/worker/sources {files:[이름]}`

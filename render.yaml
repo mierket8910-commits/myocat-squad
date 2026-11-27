@@ -1,0 +1,36 @@
+# 묘캣 AI 스쿼드 — Render 배포 설정 (Blueprint)
+# Render 대시보드 → New → Blueprint → 이 저장소를 고르면 아래 설정대로 서버가 만들어집니다.
+# sync: false 인 값(비밀번호·키)은 처음 만들 때 Render 화면에서 직접 입력합니다. (GitHub 에는 올라가지 않음)
+services:
+  - type: web
+    name: myocat-squad
+    runtime: python
+    plan: free                 # 무료: 15분 동안 아무도 안 쓰면 잠들고, 다시 열 때 1분쯤 걸림. 항상 켜 두려면 starter
+    region: singapore          # 한국에서 가장 가까운 지역
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn server:app --app-dir backend --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true           # GitHub 에 올리면 자동으로 다시 배포
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: MYOCAT_PIN        # 대시보드 잠금 PIN (6자 이상, 영문+숫자 섞어 길게 추천)
+        sync: false
+      - key: AI_PROVIDER       # claude 또는 gemini
+        value: claude
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY    # Gemini 를 안 쓰면 비워 두기
+        sync: false
+      - key: SUPABASE_URL      # https://xxxx.supabase.co
+        sync: false
+      - key: SUPABASE_SERVICE_KEY   # Supabase 의 secret(service_role) 키 — 절대 공개 금지
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: myocat-media
+      - key: ENABLE_WEB_SEARCH
+        value: "true"
+      - key: NTFY_TOPIC        # 폰 알림 주제 이름 (선택)
+        sync: false
+      - key: GEMINI_IMAGE_MODEL     # 디잔이 썸네일 이미지 생성 (선택, 구글 결제 필요)
+        sync: false
