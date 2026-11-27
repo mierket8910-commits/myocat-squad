@@ -1606,6 +1606,20 @@ async def worker_claim(edit_id: str, request: Request) -> dict[str, Any]:
     return {"ok": True, "job": public_edit_job(j)}
 
 
+@app.post("/api/worker/jobs/{edit_id}/retry")
+async def worker_retry(edit_id: str, request: Request) -> dict[str, Any]:
+    """실패한 편집 작업을 처음 단계부터 다시 대기열에 넣는다 (같은 지시·같은 작업 번호)."""
+    j = get_edit_job(edit_id)
+    if j["status"] not in ("FAILED", "CANCELLED"):
+        raise HTTPException(status_code=409, detail=f"실패한 작업만 다시 시작할 수 있습니다 (지금: {j['status']}).")
+    engine = ((j.get("result") or {}).get("plan") or {}).get("engine")
+    j["status"] = "PREMIERE_PENDING" if engine == "premiere" else ("EDIT_PENDING" if j.get("clips") else "ANALYZE_PENDING")
+    j["error"] = ""
+    save_edit_job(j)
+    new_item(j["jobId"], "pyeonjip", "owner", "status", "편집 다시 시작", f"실패했던 작업을 다시 맡깁니다. {worker_where()}")
+    return {"ok": True, "status": j["status"]}
+
+
 @app.post("/api/worker/jobs/{edit_id}/progress")
 async def worker_progress(edit_id: str, request: Request) -> dict[str, Any]:
     """오래 걸리는 프리미어 편집의 진행 상황을 피드에 올린다 (워커가 바뀔 때만 보냄)."""

@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -523,8 +523,50 @@ def premiere_job(c: httpx.Client, job: dict) -> None:
     cmd = [claude, "-p", "--permission-mode", "acceptEdits",
            "--allowedTools", "Bash", "Read", "Write", "Edit", "Glob", "Grep", "mcp__premiere-pro",
            "--add-dir", *[str(d) for d in PREMIERE_DIRS]]
-    log(f"[{jid}] Claude Code 로 프리미어 편집 시작 (최대 {PREMIERE_TIMEOUT_MIN}분): {job.get('command', '')[:60]}")
-    api(c, "POST", f"/api/worker/jobs/{jid}/progress", json={"text": "PC에서 Claude Code 를 실행했습니다. Premiere 를 켜고 편집 기준을 읽는 중…"})
+    for attempt in range(1, 4):
+        log(f"[{jid}] Claude Code 로 프리미어 편집 시작 ({attempt}번째, 최대 {PREMIERE_TIMEOUT_MIN}분): {job.get('command', '')[:60]}")
+        api(c, "POST", f"/api/worker/jobs/{jid}/progress",
+            json={"text": "PC에서 Claude Code 를 실행했습니다. Premiere 를 켜고 편집 기준을 읽는 중…"})
+        proc = run_claude_once(c, jid, cmd, prompt, progress, out_log)
+        if result_file.exists():
+            break
+        tail = out_log.read_text(encoding="utf-8", errors="replace")[-1500:]
+        wait = usage_limit_wait(tail)
+        if wait is None or attempt == 3:
+            break
+        # Claude 사용량 한도 → 풀릴 때까지 기다렸다가 자동으로 다시 시작
+        until = datetime.now() + timedelta(seconds=wait)
+        msg = f"Claude 사용량 한도에 걸렸습니다. {until:%H:%M} 쯤 한도가 풀리면 자동으로 다시 시작합니다."
+        log(f"[{jid}] {msg}")
+        api(c, "POST", f"/api/worker/jobs/{jid}/progress", json={"text": msg})
+        while wait > 0:
+            nap = min(wait, 1800)
+            time.sleep(nap)
+            wait -= nap
+            if wait > 0:   # 30분마다 살아 있음을 알림 (오래 멈춘 작업으로 보지 않게)
+                api(c, "POST", f"/api/worker/jobs/{jid}/progress", json={"text": f"사용량 한도 대기 중… {until:%H:%M} 에 다시 시작"})
+    tail = out_log.read_text(encoding="utf-8", errors="replace")[-1500:]
+    finish_premiere(c, job, job_dir, result_file, tail, proc.returncode)
+
+
+def usage_limit_wait(output: str) -> int | None:
+    """Claude 출력에 '…limit · resets 3:10am' 이 있으면 풀릴 때까지 남은 초(+3분)를 돌려준다."""
+    if "limit" not in output.lower():
+        return None
+    m = re.search(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)", output, re.I)
+    if not m:
+        return 3600 if re.search(r"hit your .*limit", output, re.I) else None
+    h, mi, ap = int(m.group(1)) % 12, int(m.group(2) or 0), m.group(3).lower()
+    h += 12 if ap == "pm" else 0
+    now = datetime.now()
+    target = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+    if target <= now:   # 이미 지난 시각이면 한도가 풀린 것 → 잠깐만 기다린다 (한참 전이면 다음 날 그 시각)
+        target = now if now - target < timedelta(hours=12) else target + timedelta(days=1)
+    return min(int((target - now).total_seconds()) + 180, 6 * 3600)
+
+
+def run_claude_once(c: httpx.Client, jid: str, cmd: list[str], prompt: str, progress: Path,
+                    out_log: Path) -> subprocess.Popen:
     with out_log.open("w", encoding="utf-8", errors="replace") as out:
         proc = subprocess.Popen(cmd, cwd=str(PREMIERE_ROOM), stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
                                 creationflags=NO_WINDOW)
@@ -547,11 +589,15 @@ def premiere_job(c: httpx.Client, job: dict) -> None:
             if time.time() - started > PREMIERE_TIMEOUT_MIN * 60:
                 proc.kill()
                 raise RuntimeError(f"프리미어 편집이 {PREMIERE_TIMEOUT_MIN}분을 넘겨 멈췄습니다. PC에서 Premiere 상태를 확인해 주세요.")
-    tail = out_log.read_text(encoding="utf-8", errors="replace")[-1500:]
+    return proc
+
+
+def finish_premiere(c: httpx.Client, job: dict, job_dir: Path, result_file: Path, tail: str, code: int | None) -> None:
+    jid = job["id"]
     try:
         res = json.loads(result_file.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        raise RuntimeError(f"Claude Code 가 result.json 을 남기지 않고 끝났습니다 (종료 코드 {proc.returncode}).\n{tail}")
+        raise RuntimeError(f"Claude Code 가 result.json 을 남기지 않고 끝났습니다 (종료 코드 {code}).\n{tail}")
     if not res.get("ok"):
         raise RuntimeError(f"프리미어 편집을 끝내지 못했습니다.\n{res.get('summary') or tail}")
     # 폰 확인용 미리보기
@@ -906,6 +952,12 @@ def main() -> None:
     global FFMPEG
     if not PIN:
         raise SystemExit("worker\\.env 에 MYOCAT_PIN 이 없습니다. 서버와 같은 PIN 을 넣어 주세요.")
+    if "--retry" in sys.argv:   # python editor_worker.py --retry <작업번호> : 실패한 편집 다시 시작
+        jid = sys.argv[sys.argv.index("--retry") + 1]
+        with client() as c:
+            res = api(c, "POST", f"/api/worker/jobs/{jid}/retry")
+        log(f"[{jid}] 다시 시작 요청 완료 → {res.get('status')}")
+        return
     FFMPEG = find_ffmpeg()
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     log(f"편집이 워커 시작 — 서버 {SERVER_URL}, {POLL_SECONDS}초마다 확인, 소스 폴더 {len(SOURCE_DIRS)}개")
