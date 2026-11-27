@@ -13,6 +13,7 @@ __pycache__/
 backend/data/
 media/
 worker/outputs/
+worker/편집실/작업/
 worker/*.log
 
 # 개인 도구 설정
