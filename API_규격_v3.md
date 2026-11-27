@@ -123,4 +123,5 @@
 - 상태 추가: `ANALYZE_PENDING`(장면 분석 대기) → `ANALYZING` → (편집이가 캡처를 보고 컷 결정) → `EDIT_PENDING` … `CONFIRM_PENDING` → 승인 시 `RENDER_PENDING`(완성본 대기) → `RENDERING` → `DONE`(완성). 미리보기 승인은 이제 `APPROVED` 가 아니라 `RENDER_PENDING` 으로 간다.
 - 피드에 새로 뜨는 항목: `장면 분석 대기`(status), `장면 분석 중 (PC 워커)`(status), `장면 보고 컷 결정: N개`(kind `edit`, media = 장면 캡처 이미지 최대 4장, 컨펌 없음), `미리보기 승인 → 완성본 만들기 대기`(status), `완성본 만드는 중 (PC 워커)`(status), `완성본 완성 — …`(kind `edit`, media = 1080p 완성본 mp4, 컨펌 없음) → 이어서 올림이 업로드 준비.
 - 쇼츠는 미리보기도 세로(480x854)다. 화면에서 영상 비율을 고정하지 말고 원본 비율대로 보여 주면 좋다 (Antigravity 참고).
+- 장면 분석은 2단계: ① 경기 화면(초록 잔디) 구간에서 소리 정점 캡처 + 40초 간격 타임라인 시트(칸마다 스코어판 확대) → 편집이가 스코어가 바뀐 구간을 `refine:[{file,from,to}]` 로 지정 → 다시 `ANALYZE_PENDING` ② 그 구간만 2~3초 간격 시트 → 편집이가 정확한 `clips` 결정. 피드에 `골 구간 N개 찾음 → 정밀 확인`(status) 항목이 추가로 뜬다. moments 에 `kind`(`peak`|`sheet`).
 - 워커 전용 추가: `GET /api/worker/jobs?status=ANALYZE_PENDING,EDIT_PENDING,RENDER_PENDING`(쉼표로 여러 개), `POST /api/worker/jobs/{id}/analysis {moments:[{file,time,score,image}], durations, note}`, `complete` 에 `localPath`(완성본 PC 경로), `sources` 에 `music:[이름]`.

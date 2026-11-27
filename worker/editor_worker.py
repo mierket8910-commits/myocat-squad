@@ -54,6 +54,12 @@ CAPTION_FONT = env("CAPTION_FONT", r"C:\Windows\Fonts\malgunbd.ttf")
 MUSIC_DIR = Path(env("MUSIC_DIR").strip('"')) if env("MUSIC_DIR") else None   # 저작권 걱정 없는 배경음악 폴더
 MUSIC_VOLUME = float(env("MUSIC_VOLUME", "0.18") or 0.18)                       # 게임 소리 대비 음악 크기
 FINAL_CRF = int(env("FINAL_CRF", "20") or 20)                                    # 완성본 화질 (낮을수록 고화질·큰 용량)
+# 이풋볼 화면 왼쪽 위 스코어판 위치 (화면 비율: x,y,너비,높이). 타임라인 시트에 확대해 붙여 편집이가 스코어를 읽는다
+try:
+    SCOREBOARD_CROP = tuple(float(v) for v in env("SCOREBOARD_CROP", "0.035,0.042,0.335,0.055").split(","))[:4]
+    assert len(SCOREBOARD_CROP) == 4
+except (ValueError, AssertionError):
+    SCOREBOARD_CROP = (0.035, 0.042, 0.335, 0.055)
 LOG_FILE = Path(env("LOG_FILE") or (BASE / "worker.log"))
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".m4v", ".webm", ".avi", ".ts", ".flv"}
@@ -481,8 +487,35 @@ def loudness_curve(src: Path) -> list[tuple[float, float]]:
     return curve
 
 
-def find_peaks(curve: list[tuple[float, float]], count: int, min_gap: float = 25.0) -> list[tuple[float, float]]:
-    """주변(앞뒤 1분)보다 소리가 확 커진 순간을 점수 순으로 고른다. (시간, 점수)"""
+def gameplay_map(src: Path) -> list[tuple[float, bool]]:
+    """키프레임만 빠르게 훑어 '경기 화면(초록 잔디가 화면의 35% 이상)'인지 표시한다. [(시간, 경기중?)]"""
+    w, h = 32, 18
+    cmd = [FFMPEG, "-hide_banner", "-nostdin", "-skip_frame", "nokey", "-i", str(src), "-an",
+           "-vf", f"scale={w}:{h},showinfo", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    r = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW)
+    if r.returncode != 0:   # 예전 ffmpeg 은 -fps_mode 대신 -vsync
+        cmd[cmd.index("-fps_mode")] = "-vsync"
+        r = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW)
+    times = [float(m) for m in re.findall(rb"pts_time:\s*([\d.]+)", r.stderr)]
+    data, size = r.stdout, w * h * 3
+    out = []
+    for i in range(min(len(times), len(data) // size)):
+        px = data[i * size:(i + 1) * size]
+        green = sum(1 for k in range(0, size, 3)
+                    if px[k + 1] > 50 and px[k + 1] > px[k] * 1.15 and px[k + 1] > px[k + 2] * 1.15)
+        out.append((times[i], green / (w * h) >= 0.35))
+    return out
+
+
+def game_ratio(gmap: list[tuple[float, bool]], a: float, b: float) -> float:
+    inside = [g for t, g in gmap if a <= t <= b]
+    return sum(inside) / len(inside) if inside else 0.0
+
+
+def find_peaks(curve: list[tuple[float, float]], count: int, min_gap: float = 25.0,
+               allowed=None) -> list[tuple[float, float]]:
+    """주변(앞뒤 1분)보다 소리가 확 커진 순간을 점수 순으로 고른다. (시간, 점수)
+    allowed(t) 가 주어지면 그 조건(예: 경기 화면)을 만족하는 순간만."""
     if len(curve) < 10:
         return []
     vals = [v for _, v in curve]
@@ -492,7 +525,8 @@ def find_peaks(curve: list[tuple[float, float]], count: int, min_gap: float = 25
     for i in range(0, len(smooth), 2):
         window = sorted(smooth[max(0, i - half):i + half + 1])
         base = window[len(window) // 2]
-        scored.append((smooth[i] - base, curve[i][0]))
+        if allowed is None or allowed(curve[i][0]):
+            scored.append((smooth[i] - base, curve[i][0]))
     scored.sort(reverse=True)
     strong = [s for s in scored if s[0] >= 3]   # 주변보다 3dB 이상 커진 순간만 (없으면 상위 그대로)
     if len(strong) >= 2:
@@ -517,9 +551,85 @@ def capture_strip(src: Path, t: float, out: Path) -> bool:
     return r.returncode == 0 and out.exists() and out.stat().st_size > 0
 
 
+def coarse_picks(gmap: list[tuple[float, bool]], max_sheets: int, every: float = 40.0) -> list[float]:
+    """경기 화면 중에서 약 40초마다 한 시각씩 고른다 (시트 max_sheets 장 = 16칸씩 이내)."""
+    game_t = [t for t, g in gmap if g] or [t for t, _ in gmap]
+    picks: list[float] = []
+    for t in game_t:
+        if not picks or t - picks[-1] >= every:
+            picks.append(t)
+    limit = max_sheets * 16
+    if len(picks) > limit:   # 너무 많으면 고르게 솎아 낸다
+        picks = [picks[int(i * len(picks) / limit)] for i in range(limit)]
+    return picks
+
+
+def timeline_sheets(src: Path, picks: list[float], tmp: Path, tag: str) -> list[tuple[Path, str]]:
+    """주어진 시각들의 화면을 4x4 로 모은 '타임라인 시트'. 칸마다 왼쪽 위에 영상 속 시각,
+    아래에 스코어판(경기 시간·스코어) 확대 띠. 편집이가 골 시점을 직접 찾는 용도. [(이미지, '시작~끝')]"""
+    font = f":fontfile='{ff_path(Path(CAPTION_FONT))}'" if Path(CAPTION_FONT).is_file() else ""
+    frames = []
+    for i, t in enumerate(picks):
+        f = tmp / f"{tag}_f{i:03d}.jpg"
+        label = hms(t).replace(":", "\\:")
+        sx, sy, sw, sh = SCOREBOARD_CROP
+        # 위: 화면 전체(320x180) + 영상 시각 / 아래: 왼쪽 위 스코어판(경기 시간·스코어)을 확대한 띠
+        graph = (f"split[a][b];[a]scale=320:180,drawtext=text='{label}'{font}:fontsize=22:fontcolor=yellow"
+                 f":box=1:boxcolor=black@0.7:x=4:y=4[top];"
+                 f"[b]crop=iw*{sw}:ih*{sh}:iw*{sx}:ih*{sy},scale=320:-2,pad=320:ceil(ih/2)*2[sb];[top][sb]vstack")
+        r = run_ffmpeg(["-y", "-ss", f"{t:.2f}", "-i", str(src), "-an", "-frames:v", "1", "-q:v", "6",
+                        "-filter_complex", graph, str(f)])
+        if r.returncode == 0 and f.exists():
+            frames.append((f, t))
+    sheets = []
+    for s in range(0, len(frames), 16):
+        group = frames[s:s + 16]
+        lst = tmp / f"{tag}_s{s // 16}.txt"
+        lst.write_text("".join(f"file '{p.name}'\nduration 1\n" for p, _ in group), encoding="utf-8")
+        out = tmp / f"{tag}_sheet{s // 16}.jpg"
+        r = run_ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", lst.name, "-vf", "tile=4x4:padding=4",
+                        "-frames:v", "1", "-q:v", "5", str(out)], cwd=tmp)
+        if r.returncode == 0 and out.exists():
+            sheets.append((out, f"{hms(group[0][1])}~{hms(group[-1][1])}"))
+    return sheets
+
+
+def refine_job(c: httpx.Client, job: dict, windows: list[dict]) -> None:
+    """2단계: 편집이가 '이 구간에 골이 있다'고 한 구간만 2~3초 간격으로 다시 찍어 보낸다."""
+    jid = job["id"]
+    files = scan_sources()
+    moments, durations, missing = [], {}, []
+    with tempfile.TemporaryDirectory(prefix="myocat_rf_") as t:
+        tmp = Path(t)
+        for k, w in enumerate(windows[:6]):
+            src = resolve_clip(str(w.get("file") or ""), files, c, tmp)
+            if not src:
+                missing.append(str(w.get("file")))
+                continue
+            a, b = to_seconds(w.get("from")), to_seconds(w.get("to"))
+            if b <= a:
+                b = a + 40
+            b = min(b, a + 90)                     # 한 구간은 최대 90초
+            step = max(2.0, (b - a) / 15)
+            picks = [a + i * step for i in range(16) if a + i * step <= b]
+            log(f"[{jid}] 구간 정밀 확인: {src.name} {hms(a)}~{hms(b)} ({step:.1f}초 간격)")
+            durations[str(w.get("file"))] = hms(probe(src)["duration"])
+            for sheet, span in timeline_sheets(src, picks, tmp, f"rf{k}"):
+                url = upload_file(c, jid, sheet, "image/jpeg")["url"]
+                moments.append({"file": str(w.get("file")), "time": span, "score": 0, "image": url, "kind": "sheet"})
+    note = f"PC({WORKER_NAME})에서 구간 {len(moments)}개를 촘촘하게 다시 찍었습니다."
+    if missing:
+        note += "\n찾지 못한 파일: " + ", ".join(missing)
+    api(c, "POST", f"/api/worker/jobs/{jid}/analysis", json={"moments": moments, "durations": durations, "note": note})
+    log(f"[{jid}] 정밀 시트 {len(moments)}장 전송 → 편집이가 컷을 고릅니다")
+
+
 def analyze_job(c: httpx.Client, job: dict) -> None:
     jid = job["id"]
     plan = (job.get("result") or {}).get("plan") or {}
+    if plan.get("refine"):
+        refine_job(c, job, plan["refine"])
+        return
     names = plan.get("analyze") or [cl["file"] for cl in job.get("clips") or []]
     files = scan_sources()
     moments, durations, missing = [], {}, []
@@ -532,21 +642,39 @@ def analyze_job(c: httpx.Client, job: dict) -> None:
                 targets.append((name, src))
             else:
                 missing.append(name)
-        per_file = max(3, 12 // max(1, len(targets)))
+        n = max(1, len(targets))
+        per_file = max(2, 4 // n)          # 소리 정점 캡처 (파일당)
+        sheets_per_file = max(2, 9 // n)   # 타임라인 시트 (파일당, 1장 = 16칸)
         for name, src in targets:
             info = probe(src)
             durations[name] = hms(info["duration"])
-            log(f"[{jid}] 소리 분석: {src.name} ({durations[name]})")
-            peaks = find_peaks(loudness_curve(src), per_file) if info["audio"] else []
-            if not peaks:   # 소리가 없으면 고르게 나눠서 캡처
-                step = info["duration"] / (per_file + 1) if info["duration"] else 0
-                peaks = [(step * (k + 1), 0.0) for k in range(per_file)] if step else []
+            log(f"[{jid}] 경기 화면 찾기: {src.name} ({durations[name]})")
+            gmap = gameplay_map(src)
+            game_share = sum(g for _, g in gmap) / len(gmap) if gmap else 0.0
+            # 경기 화면이 조금이라도 있으면, 정점 8초 전~1초 후가 절반 이상 경기 화면인 순간만 고른다
+            allowed = (lambda t, gm=gmap: game_ratio(gm, t - 8, t + 1) >= 0.5) if game_share >= 0.03 else None
+            log(f"[{jid}] 경기 화면 비율 {game_share:.0%} → 소리 분석")
+            peaks = find_peaks(loudness_curve(src), per_file, allowed=allowed) if info["audio"] else []
+            if not peaks:   # 소리가 없거나 못 찾으면 경기 화면(없으면 전체)을 고르게 나눠서 캡처
+                game_t = [t for t, g in gmap if g] if allowed else []
+                if game_t:
+                    step = max(1, len(game_t) // (per_file + 1))
+                    peaks = [(game_t[k * step], 0.0) for k in range(1, per_file + 1) if k * step < len(game_t)]
+                else:
+                    step = info["duration"] / (per_file + 1) if info["duration"] else 0
+                    peaks = [(step * (k + 1), 0.0) for k in range(per_file)] if step else []
             for k, (sec, score) in enumerate(peaks):
                 img = tmp / f"scene_{len(moments):02d}.jpg"
                 url = ""
                 if capture_strip(src, sec, img):
                     url = upload_file(c, jid, img, "image/jpeg")["url"]
-                moments.append({"file": name, "time": hms(sec), "score": score, "image": url})
+                moments.append({"file": name, "time": hms(sec), "score": score, "image": url, "kind": "peak"})
+            if gmap:
+                log(f"[{jid}] 타임라인 시트 만들기: {src.name}")
+                picks = coarse_picks(gmap, sheets_per_file)
+                for sheet, span in timeline_sheets(src, picks, tmp, f"tl{len(moments)}"):
+                    url = upload_file(c, jid, sheet, "image/jpeg")["url"]
+                    moments.append({"file": name, "time": span, "score": 0, "image": url, "kind": "sheet"})
     note = f"PC({WORKER_NAME})에서 파일 {len(durations)}개를 분석해 장면 후보 {len(moments)}개를 찾았습니다."
     if missing:
         note += "\n찾지 못한 파일: " + ", ".join(missing)

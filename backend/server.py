@@ -563,7 +563,7 @@ CLAIM_NEXT = {"ANALYZE_PENDING": "ANALYZING", "EDIT_PENDING": "EDITING", "RENDER
 WORKER_SEEN: dict[str, Any] = {"time": 0.0, "name": ""}
 STALE_EDITING_SECONDS = 2 * 3600
 MAX_ANALYZE_FILES = 3
-MAX_VISION_IMAGES = 12
+MAX_VISION_IMAGES = 16
 
 
 def parse_edit_plan(text: str) -> tuple[str, dict[str, Any]]:
@@ -581,8 +581,10 @@ def parse_edit_plan(text: str) -> tuple[str, dict[str, Any]]:
                           "end": str(c.get("end") or ""), "caption": str(c.get("caption") or "")[:200],
                           "zoom": bool(c.get("zoom"))})
     analyze = [str(f)[:300] for f in (data.get("analyze") or []) if str(f).strip()][:MAX_ANALYZE_FILES]
+    refine = [{"file": str(w["file"])[:300], "from": str(w.get("from") or "0"), "to": str(w.get("to") or "")}
+              for w in (data.get("refine") or []) if isinstance(w, dict) and w.get("file")][:6]
     fmt = str(data.get("format") or "shorts").lower()
-    return body, {"title": str(data.get("title") or "")[:100], "clips": clips[:40], "analyze": analyze,
+    return body, {"title": str(data.get("title") or "")[:100], "clips": clips[:40], "analyze": analyze, "refine": refine,
                   "goal": str(data.get("goal") or "")[:500], "format": fmt if fmt in ("shorts", "landscape") else "shorts",
                   "bgm": str(data.get("bgm") or "auto")[:120]}
 
@@ -641,7 +643,8 @@ def create_edit_job(job_id: str, command: str, edit_text: str) -> dict[str, Any]
 async def choose_clips_from_analysis(j: dict[str, Any]) -> None:
     """PC 워커가 보낸 장면 후보(소리 큰 순간 + 화면 캡처)를 편집이가 직접 보고 컷을 정한다 → EDIT_PENDING."""
     analysis = (j.get("result") or {}).get("analysis") or {}
-    plan = (j.get("result") or {}).get("plan") or {}
+    plan = j.setdefault("result", {}).setdefault("plan", {})
+    fine = bool(plan.get("refine"))   # 2단계(구간 정밀 확인) 결과인가
     moments = analysis.get("moments") or []
     set_status("pyeonjip", "working", "장면 캡처를 보고 컷 고르는 중")
     images: list[tuple[bytes, str]] = []
@@ -651,24 +654,51 @@ async def choose_clips_from_analysis(j: dict[str, Any]) -> None:
         data = await STORE.get_bytes(rel) if rel else None
         if data:
             images.append((data, "image/jpeg"))
-        lines.append(f"[장면 {i}] 파일 {m.get('file')} / 소리 정점 {m.get('time')} / 강도 {m.get('score')}"
-                     f"{' / 캡처 이미지 ' + str(len(images)) + '번' if data else ' / (캡처 없음)'}")
+        img_no = f" / 이미지 {len(images)}번" if data else " / (이미지 없음)"
+        if m.get("kind") == "sheet":
+            lines.append(f"[장면 {i}] 타임라인 시트 — 파일 {m.get('file')} / {m.get('time')} 구간{img_no}")
+        else:
+            lines.append(f"[장면 {i}] 소리 정점 캡처 — 파일 {m.get('file')} / 정점 {m.get('time')} / 강도 {m.get('score')}{img_no}")
     durations = "\n".join(f"- {f}: 길이 {d}" for f, d in (analysis.get("durations") or {}).items())
     user = (
         f"묘캣님 지시: {j['command']}\n\n[처음 쓴 편집 지시서]\n{j['instructions'][:3000]}\n\n"
         f"[찾을 장면] {plan.get('goal') or '지시에 맞는 하이라이트'}\n\n[분석한 파일]\n{durations}\n\n"
-        "PC가 영상에서 소리(함성·해설)가 크게 튄 순간을 찾아 캡처했다. 각 캡처 이미지는 그 순간의 6초 전·3초 전·정점 "
-        "화면을 왼쪽부터 가로로 이어 붙인 것이다.\n" + "\n".join(lines) + "\n\n"
-        "이미지를 실제로 보고 지시에 맞는 장면만 골라라 (골·결정적 장면 우선, 메뉴·로딩·리플레이 반복 화면은 빼라). "
-        "골 장면은 정점보다 8~12초 앞에서 시작해 3~5초 뒤에 끝내라. 결정적인 순간에는 zoom 을 true 로.\n"
-        "짧게 왜 골랐는지 쓰고, 맨 마지막 줄에 컷 목록을 'EDIT_JSON:' 뒤에 한 줄 JSON 으로 써라. 형식:\n"
-        'EDIT_JSON: {"title": "영상 제목", "format": "' + str(plan.get("format") or "shorts") + '", '
+        "PC가 보낸 이미지는 두 종류다.\n"
+        "- 소리 정점 캡처: 경기 중 소리가 크게 튄 순간의 6초 전·3초 전·정점 화면을 가로로 이어 붙인 것 (휘슬·종료일 수도 있음).\n"
+        "- 타임라인 시트: 경기 화면을 약 40초마다 한 장씩 4x4 로 모은 것. 칸마다 왼쪽 위 노란 글씨가 그 화면의 영상 속 시각이다.\n"
+        + "\n".join(lines) + "\n\n"
+        "이미지를 실제로 보고 골 시점을 찾아라. 이풋볼에서 골은 화면의 스코어 숫자가 바뀌는 것, 골 세리머니, 리플레이, "
+        "득점자 이름 배너로 알 수 있다. 스코어가 바뀐 칸이 있으면 그 직전 칸 시각과 바뀐 칸 시각 사이에 골이 있다 — "
+        "세리머니/리플레이가 보이는 첫 칸 시각에서 약 20초 앞을 시작, 5초 뒤를 끝으로 잡아라. "
+        "메뉴·로딩·전후반 종료 화면만 있는 구간은 빼라. 결정적인 순간에는 zoom 을 true 로. "
+        "확신이 없는 골은 자막에 쓰지 말고 컷 수를 줄여라.\n"
+        + ("[2단계] 지금 시트는 네가 고른 구간을 2~3초 간격으로 다시 찍은 것이다. 스코어가 바뀌기 직전 공격 장면부터 "
+           "골·세리머니까지 정확한 시각으로 clips 를 써라. refine 은 더 쓰지 마라.\n" if fine else
+           "[1단계] 시트 간격이 40초라 골 시각이 정확하지 않다. 스코어가 바뀐 구간을 찾았으면 clips 대신 refine 에 "
+           "그 구간(바뀌기 직전 칸 시각 ~ 바뀐 칸 시각, 최대 90초, 최대 6개)을 적어라. PC가 그 구간만 촘촘히 다시 찍어 보낸다. "
+           "소리 정점 캡처로 이미 골 순간이 정확히 보이면 바로 clips 를 써도 된다.\n")
+        + "짧게 왜 골랐는지 쓰고, 맨 마지막 줄에 'EDIT_JSON:' 뒤에 한 줄 JSON 으로 써라. 형식:\n"
+        + ("" if fine else 'EDIT_JSON: {"title": "영상 제목", "refine": [{"file": "파일 이름 그대로", "from": "00:23:20", "to": "00:24:00"}]}\n또는\n')
+        + 'EDIT_JSON: {"title": "영상 제목", "format": "' + str(plan.get("format") or "shorts") + '", '
         '"bgm": "' + str(plan.get("bgm") or "auto") + '", "clips": [{"file": "파일 이름 그대로", '
         '"start": "00:12:20", "end": "00:12:36", "caption": "자막", "zoom": true}]}'
     )
     text = await ask("pyeonjip", AGENTS["pyeonjip"]["systemPrompt"], user, images=images)
     body, new_plan = parse_edit_plan(text)
     set_status("pyeonjip", "idle")
+    if not new_plan["clips"] and new_plan["refine"] and not fine:
+        # 1단계 → 2단계: 골이 있는 구간만 PC가 촘촘히 다시 찍는다
+        plan["refine"] = new_plan["refine"]
+        j["title"] = new_plan.get("title") or j.get("title") or ""
+        j["instructions"] = (j["instructions"] + "\n\n[1단계 장면 확인]\n" + body)[:12000]
+        j["status"] = "ANALYZE_PENDING"
+        save_edit_job(j)
+        shots = [{"type": "image", "url": m["image"], "name": f"시트{i}.jpg"}
+                 for i, m in enumerate(moments[:4], 1) if m.get("image")]
+        new_item(j["jobId"], "pyeonjip", "owner", "status", f"골 구간 {len(plan['refine'])}개 찾음 → 정밀 확인",
+                 body[:2000] + "\n\n" + "\n".join(f"- {w['file']} {w['from']}~{w['to']}" for w in plan["refine"])
+                 + "\n\n" + worker_where(), shots)
+        return
     if not new_plan["clips"]:
         j["status"], j["error"] = "FAILED", "편집이가 캡처를 보고도 컷을 고르지 못했습니다."
         save_edit_job(j)
@@ -678,7 +708,7 @@ async def choose_clips_from_analysis(j: dict[str, Any]) -> None:
     j["clips"] = new_plan["clips"]
     j["title"] = new_plan.get("title") or j.get("title") or ""
     j["instructions"] = (j["instructions"] + "\n\n[장면 캡처를 보고 고른 컷]\n" + body)[:12000]
-    j.setdefault("result", {}).setdefault("plan", {}).update({"format": new_plan["format"], "bgm": new_plan["bgm"]})
+    plan.update({"format": new_plan["format"], "bgm": new_plan["bgm"], "refine": []})
     j["status"] = "EDIT_PENDING"
     save_edit_job(j)
     shots = [{"type": "image", "url": m["image"], "name": f"장면{i}.jpg"}
@@ -1537,9 +1567,10 @@ async def worker_analysis(edit_id: str, request: Request) -> dict[str, Any]:
     for m in (body.get("moments") or [])[:MAX_VISION_IMAGES * 2]:
         if isinstance(m, dict) and m.get("file"):
             img = str(m.get("image") or "")
-            moments.append({"file": str(m["file"])[:300], "time": str(m.get("time") or "")[:12],
+            moments.append({"file": str(m["file"])[:300], "time": str(m.get("time") or "")[:24],
                             "score": round(float(m.get("score") or 0), 1),
-                            "image": img if img.startswith("/media/") else ""})
+                            "image": img if img.startswith("/media/") else "",
+                            "kind": "sheet" if m.get("kind") == "sheet" else "peak"})
     durations = {str(k)[:300]: str(v)[:12] for k, v in (body.get("durations") or {}).items()}
     j.setdefault("result", {})["analysis"] = {"moments": moments, "durations": durations,
                                               "note": str(body.get("note") or "")[:2000]}
