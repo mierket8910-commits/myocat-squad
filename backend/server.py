@@ -899,8 +899,11 @@ async def run_publish_prep(job_id: str, command: str, outputs: dict[str, str]) -
 
 async def run_single(job_id: str, agent_id: str, command: str) -> None:
     r = await run_agent(job_id, agent_id, command, command, {})
-    if agent_id == "pyeonjip" and create_edit_job(job_id, command, r["text"]):
-        return   # 컨펌은 PC 워커가 미리보기 영상을 올린 뒤에 받는다
+    if agent_id == "pyeonjip":
+        # 컨펌은 PC 워커가 미리보기 영상을 올린 뒤에 받는다.
+        # 편집 작업을 못 만들었으면(소스 없음 등) 승인할 영상이 없으므로 컨펌을 띄우지 않는다.
+        create_edit_job(job_id, command, r["text"])
+        return
     kind = kind_of(agent_id)
     item = r["item"]
     if kind in POLICY["autoApprove"] and not POLICY["autoApprove"][kind]:
