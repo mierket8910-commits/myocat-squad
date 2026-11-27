@@ -392,7 +392,8 @@ def claude_client() -> anthropic.AsyncAnthropic:
     return _claude_client
 
 
-async def call_claude(system: str, user: str, web_search: bool, model: str, effort: str) -> str:
+async def call_claude(system: str, user: str, web_search: bool, model: str, effort: str,
+                      images: list[tuple[bytes, str]] | None = None) -> str:
     client = claude_client()
     is_haiku = "haiku" in model
     tools: list[dict[str, Any]] = []
@@ -401,7 +402,12 @@ async def call_claude(system: str, user: str, web_search: bool, model: str, effo
         tools.append({"type": "web_search_20250305" if is_haiku else "web_search_20260209",
                       "name": "web_search", "max_uses": 5})
 
-    messages: list[dict[str, Any]] = [{"role": "user", "content": user}]
+    content: Any = user
+    if images:   # 편집이가 장면 캡처를 직접 본다
+        content = [{"type": "image", "source": {"type": "base64", "media_type": mt,
+                                                "data": base64.b64encode(data).decode("ascii")}}
+                   for data, mt in images] + [{"type": "text", "text": user}]
+    messages: list[dict[str, Any]] = [{"role": "user", "content": content}]
     texts: list[str] = []
     for _ in range(4):
         kwargs: dict[str, Any] = dict(model=model, max_tokens=16000, system=system, messages=messages,
@@ -422,13 +428,16 @@ async def call_claude(system: str, user: str, web_search: bool, model: str, effo
     return "".join(texts).strip() or "(응답이 비어 있습니다)"
 
 
-async def call_gemini(system: str, user: str, web_search: bool, model: str) -> str:
+async def call_gemini(system: str, user: str, web_search: bool, model: str,
+                      images: list[tuple[bytes, str]] | None = None) -> str:
     if not GEMINI_API_KEY:
         raise RuntimeError("GEMINI_API_KEY 가 설정되어 있지 않습니다 (.env 또는 Render Environment).")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    parts: list[dict[str, Any]] = [{"inline_data": {"mime_type": mt, "data": base64.b64encode(data).decode("ascii")}}
+                                   for data, mt in (images or [])]
     body: dict[str, Any] = {
         "systemInstruction": {"parts": [{"text": system}]},
-        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "contents": [{"role": "user", "parts": parts + [{"text": user}]}],
     }
     if web_search:
         body["tools"] = [{"google_search": {}}]
@@ -441,13 +450,14 @@ async def call_gemini(system: str, user: str, web_search: bool, model: str) -> s
     return "".join(p.get("text", "") for p in parts).strip() or "(응답이 비어 있습니다)"
 
 
-async def ask(agent_id: str, system: str, user: str, web_search: bool = False) -> str:
+async def ask(agent_id: str, system: str, user: str, web_search: bool = False,
+              images: list[tuple[bytes, str]] | None = None) -> str:
     system = system + common_rules() + learned_rules_block()
     model = model_for(agent_id)
     search = web_search and ENABLE_WEB_SEARCH
     if AI_PROVIDER == "gemini":
-        return await call_gemini(system, user, search, model)
-    return await call_claude(system, user, search, model, MODELS["effort"][tier_of(agent_id)])
+        return await call_gemini(system, user, search, model, images)
+    return await call_claude(system, user, search, model, MODELS["effort"][tier_of(agent_id)], images)
 
 
 async def gemini_image(prompt: str) -> tuple[bytes | None, str]:
@@ -529,32 +539,58 @@ def source_listing(limit: int = 80) -> str:
                         break
             except OSError:
                 continue
-    return "\n".join(f"- {n}" for n in names[:limit]) or "(등록된 소스가 없음 — PC 편집이 워커를 켜면 녹화본 목록이 올라옵니다)"
+    listing = "\n".join(f"- {n}" for n in names[:limit]) or "(등록된 소스가 없음 — PC 편집이 워커를 켜면 녹화본 목록이 올라옵니다)"
+    music = [str(n) for n in (KV.get("worker_sources") or {}).get("music", [])][:40]
+    listing += "\n\n[배경음악 폴더]\n" + ("\n".join(f"- {n}" for n in music) if music
+                                       else "(없음 — bgm 은 none 으로 쓰거나 auto 로 두면 음악 없이 만듭니다)")
+    return listing
 
 
 # ---------------------------------------------------------------------------
 # 편집 작업 (PC 워커가 처리) — EDIT_PENDING → EDITING → CONFIRM_PENDING → APPROVED / REJECTED
 # ---------------------------------------------------------------------------
-EDIT_STATUSES = ("EDIT_PENDING", "EDITING", "CONFIRM_PENDING", "APPROVED", "REJECTED", "FAILED", "CANCELLED")
-EDIT_STATUS_LABEL = {"EDIT_PENDING": "편집 대기", "EDITING": "편집 중", "CONFIRM_PENDING": "컨펌 대기",
+# 편집 작업 전체 흐름 (PC 워커가 ~_PENDING 을 가져가 ~ING 으로 바꾸고 처리)
+#   ANALYZE_PENDING → ANALYZING  : 소리 큰 순간 찾기 + 화면 캡처 → 편집이가 화면을 보고 컷 결정
+#   EDIT_PENDING    → EDITING    : 480p 미리보기 + Premiere XML → CONFIRM_PENDING(컨펌 대기)
+#   (승인) RENDER_PENDING → RENDERING : 1080p 완성본(쇼츠·자막·BGM·줌) → DONE
+EDIT_STATUSES = ("ANALYZE_PENDING", "ANALYZING", "EDIT_PENDING", "EDITING", "CONFIRM_PENDING",
+                 "RENDER_PENDING", "RENDERING", "DONE", "APPROVED", "REJECTED", "FAILED", "CANCELLED")
+EDIT_STATUS_LABEL = {"ANALYZE_PENDING": "장면 분석 대기", "ANALYZING": "장면 분석 중",
+                     "EDIT_PENDING": "편집 대기", "EDITING": "편집 중", "CONFIRM_PENDING": "컨펌 대기",
+                     "RENDER_PENDING": "완성본 대기", "RENDERING": "완성본 만드는 중", "DONE": "완성",
                      "APPROVED": "승인", "REJECTED": "반려", "FAILED": "실패", "CANCELLED": "취소"}
+CLAIM_NEXT = {"ANALYZE_PENDING": "ANALYZING", "EDIT_PENDING": "EDITING", "RENDER_PENDING": "RENDERING"}
 WORKER_SEEN: dict[str, Any] = {"time": 0.0, "name": ""}
 STALE_EDITING_SECONDS = 2 * 3600
+MAX_ANALYZE_FILES = 3
+MAX_VISION_IMAGES = 12
 
 
-def split_edit_json(text: str) -> tuple[str, list[dict[str, Any]], str]:
-    """편집이 결과에서 맨 끝 'EDIT_JSON: {...}' 를 떼어 (사람이 읽을 본문, 컷 목록, 영상 제목) 으로 나눈다."""
+def parse_edit_plan(text: str) -> tuple[str, dict[str, Any]]:
+    """편집이 결과에서 맨 끝 'EDIT_JSON: {...}' 를 떼어 (사람이 읽을 본문, 편집 계획) 으로 나눈다.
+    계획: title, format(shorts/landscape), bgm, clips[{file,start,end,caption,zoom}], analyze[파일], goal"""
     pos = text.rfind("EDIT_JSON:")
     if pos < 0:
-        return text, [], ""
+        return text, {"clips": [], "analyze": []}
     body, raw = text[:pos].rstrip(), text[pos + len("EDIT_JSON:"):]
     data = parse_json_object(raw)
     clips = []
     for c in data.get("clips") or []:
         if isinstance(c, dict) and c.get("file"):
             clips.append({"file": str(c["file"])[:300], "start": str(c.get("start") or "0"),
-                          "end": str(c.get("end") or ""), "caption": str(c.get("caption") or "")[:200]})
-    return body, clips[:40], str(data.get("title") or "")[:100]
+                          "end": str(c.get("end") or ""), "caption": str(c.get("caption") or "")[:200],
+                          "zoom": bool(c.get("zoom"))})
+    analyze = [str(f)[:300] for f in (data.get("analyze") or []) if str(f).strip()][:MAX_ANALYZE_FILES]
+    fmt = str(data.get("format") or "shorts").lower()
+    return body, {"title": str(data.get("title") or "")[:100], "clips": clips[:40], "analyze": analyze,
+                  "goal": str(data.get("goal") or "")[:500], "format": fmt if fmt in ("shorts", "landscape") else "shorts",
+                  "bgm": str(data.get("bgm") or "auto")[:120]}
+
+
+def split_edit_json(text: str) -> tuple[str, list[dict[str, Any]], str]:
+    """(예전 호환) 본문, 컷 목록, 제목."""
+    body, plan = parse_edit_plan(text)
+    return body, plan["clips"], plan.get("title", "")
 
 
 def worker_online() -> bool:
@@ -567,27 +603,93 @@ def save_edit_job(job: dict[str, Any]) -> None:
     STORE.write("edit_job", job)
 
 
+def worker_where() -> str:
+    return ("PC 편집이 워커가 켜져 있어 30초 안에 시작합니다." if worker_online()
+            else "PC 편집이 워커가 꺼져 있습니다. PC를 켜면 자동으로 시작합니다.")
+
+
+def clip_lines(clips: list[dict[str, Any]]) -> str:
+    return "\n".join(f"- {c['file']} {c['start']}~{c['end']} {c['caption']}{' (줌)' if c.get('zoom') else ''}"
+                     for c in clips[:12])
+
+
 def create_edit_job(job_id: str, command: str, edit_text: str) -> dict[str, Any] | None:
-    body, clips, title = split_edit_json(edit_text)
-    if not clips:
-        new_item(job_id, "pyeonjip", "owner", "status", "편집 미리보기 작업을 만들지 못했습니다",
-                 "편집 지시서에 컷 목록(EDIT_JSON)이 없어 PC 워커에 맡기지 않았습니다. 지시서를 보고 직접 편집하거나, "
-                 "편집이에게 '소스 목록에 있는 파일 이름으로 컷 목록을 다시 써 줘'라고 지시해 주세요.")
+    body, plan = parse_edit_plan(edit_text)
+    clips, analyze = plan["clips"], plan["analyze"]
+    if not clips and not analyze:
+        new_item(job_id, "pyeonjip", "owner", "status", "편집 작업을 만들지 못했습니다",
+                 "편집 지시서에 컷 목록이나 살펴볼 파일(EDIT_JSON)이 없어 PC 워커에 맡기지 않았습니다. "
+                 "편집이에게 '소스 목록에 있는 파일 이름으로 다시 써 줘'라고 지시해 주세요.")
         return None
-    job = {"id": f"e_{int(time.time())}_{secrets.token_hex(3)}", "jobId": job_id, "status": "EDIT_PENDING",
-           "command": command[:2000], "title": title, "instructions": body[:12000], "clips": clips, "result": {},
+    status = "EDIT_PENDING" if clips else "ANALYZE_PENDING"
+    job = {"id": f"e_{int(time.time())}_{secrets.token_hex(3)}", "jobId": job_id, "status": status,
+           "command": command[:2000], "title": plan.get("title", ""), "instructions": body[:12000], "clips": clips,
+           "result": {"plan": {k: plan[k] for k in ("format", "bgm", "goal", "analyze")}},
            "error": "", "worker": "", "feedItemId": "", "createdAt": now_iso()}
     save_edit_job(job)
-    where = ("PC 편집이 워커가 켜져 있어 30초 안에 시작합니다." if worker_online()
-             else "PC 편집이 워커가 꺼져 있습니다. PC를 켜면 자동으로 시작합니다.")
-    new_item(job_id, "pyeonjip", "owner", "status", f"편집 대기 (EDIT_PENDING): 컷 {len(clips)}개",
-             where + "\n\n" + "\n".join(f"- {c['file']} {c['start']}~{c['end']} {c['caption']}" for c in clips[:10]))
+    if clips:
+        new_item(job_id, "pyeonjip", "owner", "status", f"편집 대기: 컷 {len(clips)}개",
+                 worker_where() + "\n\n" + clip_lines(clips))
+    else:
+        new_item(job_id, "pyeonjip", "owner", "status", f"장면 분석 대기: 파일 {len(analyze)}개",
+                 worker_where() + "\nPC가 영상에서 소리가 커지는 순간(골·해설 흥분)을 찾고 화면을 캡처해 보내면, "
+                 "편집이가 직접 보고 컷을 고릅니다.\n\n" + "\n".join(f"- {f}" for f in analyze)
+                 + (f"\n\n찾을 장면: {plan['goal']}" if plan.get("goal") else ""))
     return job
+
+
+async def choose_clips_from_analysis(j: dict[str, Any]) -> None:
+    """PC 워커가 보낸 장면 후보(소리 큰 순간 + 화면 캡처)를 편집이가 직접 보고 컷을 정한다 → EDIT_PENDING."""
+    analysis = (j.get("result") or {}).get("analysis") or {}
+    plan = (j.get("result") or {}).get("plan") or {}
+    moments = analysis.get("moments") or []
+    set_status("pyeonjip", "working", "장면 캡처를 보고 컷 고르는 중")
+    images: list[tuple[bytes, str]] = []
+    lines = []
+    for i, m in enumerate(moments[:MAX_VISION_IMAGES], 1):
+        rel = str(m.get("image") or "").removeprefix("/media/")
+        data = await STORE.get_bytes(rel) if rel else None
+        if data:
+            images.append((data, "image/jpeg"))
+        lines.append(f"[장면 {i}] 파일 {m.get('file')} / 소리 정점 {m.get('time')} / 강도 {m.get('score')}"
+                     f"{' / 캡처 이미지 ' + str(len(images)) + '번' if data else ' / (캡처 없음)'}")
+    durations = "\n".join(f"- {f}: 길이 {d}" for f, d in (analysis.get("durations") or {}).items())
+    user = (
+        f"묘캣님 지시: {j['command']}\n\n[처음 쓴 편집 지시서]\n{j['instructions'][:3000]}\n\n"
+        f"[찾을 장면] {plan.get('goal') or '지시에 맞는 하이라이트'}\n\n[분석한 파일]\n{durations}\n\n"
+        "PC가 영상에서 소리(함성·해설)가 크게 튄 순간을 찾아 캡처했다. 각 캡처 이미지는 그 순간의 6초 전·3초 전·정점 "
+        "화면을 왼쪽부터 가로로 이어 붙인 것이다.\n" + "\n".join(lines) + "\n\n"
+        "이미지를 실제로 보고 지시에 맞는 장면만 골라라 (골·결정적 장면 우선, 메뉴·로딩·리플레이 반복 화면은 빼라). "
+        "골 장면은 정점보다 8~12초 앞에서 시작해 3~5초 뒤에 끝내라. 결정적인 순간에는 zoom 을 true 로.\n"
+        "짧게 왜 골랐는지 쓰고, 맨 마지막 줄에 컷 목록을 'EDIT_JSON:' 뒤에 한 줄 JSON 으로 써라. 형식:\n"
+        'EDIT_JSON: {"title": "영상 제목", "format": "' + str(plan.get("format") or "shorts") + '", '
+        '"bgm": "' + str(plan.get("bgm") or "auto") + '", "clips": [{"file": "파일 이름 그대로", '
+        '"start": "00:12:20", "end": "00:12:36", "caption": "자막", "zoom": true}]}'
+    )
+    text = await ask("pyeonjip", AGENTS["pyeonjip"]["systemPrompt"], user, images=images)
+    body, new_plan = parse_edit_plan(text)
+    set_status("pyeonjip", "idle")
+    if not new_plan["clips"]:
+        j["status"], j["error"] = "FAILED", "편집이가 캡처를 보고도 컷을 고르지 못했습니다."
+        save_edit_job(j)
+        new_item(j["jobId"], "pyeonjip", "owner", "error", "장면 분석 후 컷 선택 실패",
+                 body[:2000] or j["error"])
+        return
+    j["clips"] = new_plan["clips"]
+    j["title"] = new_plan.get("title") or j.get("title") or ""
+    j["instructions"] = (j["instructions"] + "\n\n[장면 캡처를 보고 고른 컷]\n" + body)[:12000]
+    j.setdefault("result", {}).setdefault("plan", {}).update({"format": new_plan["format"], "bgm": new_plan["bgm"]})
+    j["status"] = "EDIT_PENDING"
+    save_edit_job(j)
+    shots = [{"type": "image", "url": m["image"], "name": f"장면{i}.jpg"}
+             for i, m in enumerate(moments[:4], 1) if m.get("image")]
+    new_item(j["jobId"], "pyeonjip", "owner", "edit", f"장면 보고 컷 결정: {len(j['clips'])}개",
+             body[:2500] + "\n\n" + clip_lines(j["clips"]) + "\n\n" + worker_where(), shots)
 
 
 def cancel_edit_jobs(job_id: str) -> None:
     for j in list(EDIT_JOBS.values()):
-        if j.get("jobId") == job_id and j["status"] == "EDIT_PENDING":
+        if j.get("jobId") == job_id and j["status"] in ("EDIT_PENDING", "ANALYZE_PENDING"):
             j["status"] = "CANCELLED"
             save_edit_job(j)
 
@@ -610,11 +712,17 @@ AGENT_TASK_HINT = {
     "gihwek": "바로 촬영·편집에 들어갈 수 있는 기획안을 써라. 제목 후보 3개, 초반 5초 후킹 멘트, 구성 순서, 썸네일 문구 아이디어, 참고할 트렌드 편집 방식을 포함해라.",
     "dijan": "썸네일 시안을 2개 제안해라. 각 시안마다 큰 문구, 배치(왼쪽/오른쪽), 색 조합, 인물/카드 이미지 위치, 폰트 느낌을 구체적으로 적고, 마지막 줄에 'IMAGE_PROMPT:' 뒤에 1번 시안을 그리기 위한 영어 이미지 생성 프롬프트를 한 줄로 써라.",
     "pyeonjip": (
-        "편집 지시서를 써라. 아래 소스 목록에서 실제 파일 이름을 골라 컷 구간(시작~끝), 자막 문구, 효과·전환, BGM, 총 길이를 순서대로 적어라. "
-        "디잔이에게 썸네일용으로 잡아 둘 장면도 알려 줘라.\n"
-        "맨 마지막 줄에는 PC 편집 프로그램이 읽을 컷 목록을 'EDIT_JSON:' 뒤에 한 줄 JSON 으로 써라. 형식:\n"
-        'EDIT_JSON: {"title": "영상 제목", "clips": [{"file": "소스 목록에 적힌 이름 그대로", "start": "00:01:05", '
-        '"end": "00:01:20", "caption": "자막 문구"}]}'
+        "편집 지시서를 써라. 아래 소스 목록에서 실제 파일 이름을 골라 구성, 자막 문구, 효과, BGM 느낌, 총 길이를 적어라. "
+        "디잔이에게 썸네일용으로 잡아 둘 장면도 알려 줘라. 쇼츠(세로)인지 일반 영상(가로)인지 정해라.\n"
+        "너는 영상을 직접 볼 수 없다. 그래서 묘캣님이 시간(예: 12:30~12:45)을 정해 준 경우에만 clips 에 구간을 적고, "
+        "시간을 모르면 clips 는 비우고 analyze 에 살펴볼 파일(최대 3개, 지시와 가장 관련 있는 최근 녹화본)을 적어라. "
+        "그러면 PC가 소리 큰 순간을 찾아 화면을 캡처해 보내 주고, 너는 그 화면을 보고 컷을 고르게 된다.\n"
+        "맨 마지막 줄에는 'EDIT_JSON:' 뒤에 한 줄 JSON 을 써라. 형식 (둘 중 하나):\n"
+        'EDIT_JSON: {"title": "영상 제목", "format": "shorts", "bgm": "auto", "goal": "찾을 장면 설명", '
+        '"analyze": ["소스 목록에 적힌 이름 그대로"]}\n'
+        'EDIT_JSON: {"title": "영상 제목", "format": "shorts 또는 landscape", "bgm": "auto 또는 none 또는 음악 파일 이름", '
+        '"clips": [{"file": "소스 목록에 적힌 이름 그대로", "start": "00:01:05", "end": "00:01:20", '
+        '"caption": "자막 문구", "zoom": false}]}'
     ),
 }
 
@@ -885,12 +993,14 @@ def apply_decision(item: dict[str, Any], decision: str, feedback: str) -> None:
 
     if meta.get("editJob"):   # 편집 미리보기 영상에 대한 결정
         ej = EDIT_JOBS.get(meta["editJob"])
-        if ej:
-            ej["status"] = "APPROVED" if decision == "approved" else "REJECTED"
+        if ej:   # 승인하면 PC 워커가 1080p 완성본을 만든다
+            ej["status"] = "RENDER_PENDING" if decision == "approved" else "REJECTED"
             save_edit_job(ej)
         if decision == "approved":
-            new_item(job_id, "pyeonjip", "owner", "status", "편집 미리보기 승인",
-                     "PC의 worker\\outputs 폴더에 있는 Premiere XML(.xml)을 Premiere 에서 열면 원본 화질로 같은 컷이 잡혀 있습니다.")
+            fmt = ((ej or {}).get("result") or {}).get("plan", {}).get("format", "shorts")
+            new_item(job_id, "pyeonjip", "owner", "status", "미리보기 승인 → 완성본 만들기 대기",
+                     f"PC가 1080p {'쇼츠(세로)' if fmt == 'shorts' else '가로'} 완성본을 만듭니다 (자막·배경음악·줌). "
+                     + worker_where() + "\n손보고 싶으면 PC의 worker\\outputs 폴더에 있는 Premiere XML 을 열면 됩니다.")
         elif feedback:
             new_item(job_id, "chonggwal", "pyeonjip", "dispatch", "편집이에게 다시 편집 지시", feedback)
             submit_command(f"{meta.get('command', '')}\n\n[묘캣님 반려 사유 — 반드시 반영]\n{feedback}", "pyeonjip")
@@ -1069,7 +1179,7 @@ async def health() -> dict[str, Any]:
         "lanUrls": lan_urls(PORT) if ALLOW_LAN and not IS_CLOUD else [], "notify": "ntfy" if NTFY_TOPIC else "none",
         "imageGeneration": bool(GEMINI_IMAGE_MODEL and GEMINI_API_KEY), "runningJobs": len(JOBS),
         "workerOnline": worker_online(),
-        "editPending": sum(1 for j in EDIT_JOBS.values() if j["status"] == "EDIT_PENDING"),
+        "editPending": sum(1 for j in EDIT_JOBS.values() if j["status"] in CLAIM_NEXT),
     }
 
 
@@ -1369,16 +1479,21 @@ async def worker_jobs(request: Request, status: str = "EDIT_PENDING") -> dict[st
     jobs = sorted(EDIT_JOBS.values(), key=lambda j: j.get("createdAt") or "")
     if status == "all":
         return {"ok": True, "jobs": [public_edit_job(j) for j in jobs[-50:]]}
-    if status not in EDIT_STATUSES:
+    wanted = [s.strip() for s in status.split(",") if s.strip()]
+    if not wanted or any(s not in EDIT_STATUSES for s in wanted):
         raise HTTPException(status_code=400, detail="알 수 없는 상태입니다.")
-    now = datetime.now(KST)
     picked = []
     for j in jobs:
-        stale = j["status"] == "EDITING" and status == "EDIT_PENDING" and j.get("updatedAt") and \
-            (now - datetime.fromisoformat(j["updatedAt"])).total_seconds() > STALE_EDITING_SECONDS
-        if j["status"] == status or stale:
+        stale_from = next((p for p, ing in CLAIM_NEXT.items() if ing == j["status"]), None)
+        if j["status"] in wanted or (stale_from in wanted and is_stale(j)):
             picked.append(public_edit_job(j))
     return {"ok": True, "jobs": picked}
+
+
+def is_stale(j: dict[str, Any]) -> bool:
+    """처리 중(~ING)인데 2시간 넘게 소식이 없으면 PC가 꺼진 것으로 보고 다시 가져갈 수 있게 한다."""
+    return j["status"] in CLAIM_NEXT.values() and bool(j.get("updatedAt")) and \
+        (datetime.now(KST) - datetime.fromisoformat(j["updatedAt"])).total_seconds() > STALE_EDITING_SECONDS
 
 
 def get_edit_job(job_id: str) -> dict[str, Any]:
@@ -1392,24 +1507,56 @@ def get_edit_job(job_id: str) -> dict[str, Any]:
 async def worker_claim(edit_id: str, request: Request) -> dict[str, Any]:
     touch_worker(request)
     j = get_edit_job(edit_id)
-    stale = j["status"] == "EDITING" and j.get("updatedAt") and \
-        (datetime.now(KST) - datetime.fromisoformat(j["updatedAt"])).total_seconds() > STALE_EDITING_SECONDS
-    if j["status"] != "EDIT_PENDING" and not stale:
+    if is_stale(j):
+        j["status"] = next(p for p, ing in CLAIM_NEXT.items() if ing == j["status"])
+    if j["status"] not in CLAIM_NEXT:
         raise HTTPException(status_code=409, detail="이미 다른 곳에서 처리 중이거나 끝난 작업입니다.")
-    j["status"], j["worker"] = "EDITING", WORKER_SEEN["name"]
+    j["status"], j["worker"] = CLAIM_NEXT[j["status"]], WORKER_SEEN["name"]
     save_edit_job(j)
-    set_status("pyeonjip", "working", "PC에서 미리보기 영상 편집 중")
-    new_item(j["jobId"], "pyeonjip", "owner", "status", "편집 중 (PC 워커)",
-             f"{WORKER_SEEN['name']} PC가 컷 {len(j.get('clips') or [])}개로 미리보기 영상을 만들고 있습니다.")
+    pc = WORKER_SEEN["name"]
+    what = {"ANALYZING": ("장면 분석 중 (PC 워커)", f"{pc} PC가 영상에서 소리 큰 순간을 찾고 화면을 캡처하고 있습니다."),
+            "EDITING": ("편집 중 (PC 워커)", f"{pc} PC가 컷 {len(j.get('clips') or [])}개로 미리보기 영상을 만들고 있습니다."),
+            "RENDERING": ("완성본 만드는 중 (PC 워커)", f"{pc} PC가 1080p 완성본을 만들고 있습니다. 몇 분 걸립니다.")}[j["status"]]
+    set_status("pyeonjip", "working", what[0])
+    new_item(j["jobId"], "pyeonjip", "owner", "status", *what)
     return {"ok": True, "job": public_edit_job(j)}
+
+
+@app.post("/api/worker/jobs/{edit_id}/analysis")
+async def worker_analysis(edit_id: str, request: Request) -> dict[str, Any]:
+    """워커가 장면 후보(소리 큰 순간 + 캡처 이미지 주소)를 보낸다 → 편집이가 보고 컷을 고른다."""
+    touch_worker(request)
+    j = get_edit_job(edit_id)
+    if j["status"] != "ANALYZING":
+        raise HTTPException(status_code=409, detail="장면 분석 중인 작업이 아닙니다.")
+    body = await request.json()
+    moments = []
+    for m in (body.get("moments") or [])[:MAX_VISION_IMAGES * 2]:
+        if isinstance(m, dict) and m.get("file"):
+            img = str(m.get("image") or "")
+            moments.append({"file": str(m["file"])[:300], "time": str(m.get("time") or "")[:12],
+                            "score": round(float(m.get("score") or 0), 1),
+                            "image": img if img.startswith("/media/") else ""})
+    durations = {str(k)[:300]: str(v)[:12] for k, v in (body.get("durations") or {}).items()}
+    j.setdefault("result", {})["analysis"] = {"moments": moments, "durations": durations,
+                                              "note": str(body.get("note") or "")[:2000]}
+    save_edit_job(j)
+    if not moments:
+        j["status"], j["error"] = "FAILED", str(body.get("note") or "장면 후보를 찾지 못했습니다.")[:2000]
+        save_edit_job(j)
+        set_status("pyeonjip", "idle")
+        new_item(j["jobId"], "pyeonjip", "owner", "error", "장면 분석 실패", j["error"])
+        return {"ok": True}
+    start_job(lambda: choose_clips_from_analysis(j), j["jobId"] + "_pick")
+    return {"ok": True, "count": len(moments)}
 
 
 @app.post("/api/worker/jobs/{edit_id}/files")
 async def worker_upload(edit_id: str, request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
     touch_worker(request)
     j = get_edit_job(edit_id)
-    if j["status"] != "EDITING":
-        raise HTTPException(status_code=409, detail="편집 중인 작업이 아닙니다.")
+    if j["status"] not in CLAIM_NEXT.values():
+        raise HTTPException(status_code=409, detail="처리 중인 작업이 아닙니다.")
     data = await read_limited(file, MAX_UPLOAD)
     rel = f"outputs/{stamp()}_편집이_{safe_name(file.filename or 'preview.mp4')}"
     await STORE.put_file(rel, data, guess_mime(rel))
@@ -1422,13 +1569,25 @@ async def worker_complete(edit_id: str, request: Request) -> dict[str, Any]:
     """미리보기 업로드가 끝나면 상태를 '컨펌 대기(CONFIRM_PENDING)'로 바꾸고 묘캣님께 컨펌 요청."""
     touch_worker(request)
     j = get_edit_job(edit_id)
-    if j["status"] != "EDITING":
+    if j["status"] not in ("EDITING", "RENDERING"):
         raise HTTPException(status_code=409, detail="편집 중인 작업이 아닙니다.")
     body = await request.json()
     files = [f for f in (body.get("files") or []) if isinstance(f, dict) and str(f.get("url", "")).startswith("/media/")]
     note = str(body.get("note") or "")[:3000]
-    j["status"], j["result"] = "CONFIRM_PENDING", {"files": files, "note": note}
     files.sort(key=lambda f: 0 if f.get("type") == "video" else 1)   # 영상을 맨 앞에
+    if j["status"] == "RENDERING":   # 완성본 → 끝 (올림이가 업로드 글 준비)
+        j["status"] = "DONE"
+        j.setdefault("result", {})["final"] = {"files": files, "note": note,
+                                               "localPath": str(body.get("localPath") or "")[:500]}
+        save_edit_job(j)
+        set_status("pyeonjip", "idle")
+        new_item(j["jobId"], "pyeonjip", "owner", "edit", f"완성본 완성 — {j.get('title') or j['command'][:30]}",
+                 note, files)
+        outputs = {"pyeonjip": j["instructions"]}
+        start_job(lambda: run_publish_prep(j["jobId"], j["command"], outputs), j["jobId"] + "_pub")
+        return {"ok": True, "job": public_edit_job(j)}
+    j["status"] = "CONFIRM_PENDING"
+    j.setdefault("result", {}).update({"files": files, "note": note})
     item = new_item(
         j["jobId"], "pyeonjip", "owner", "edit", f"편집 미리보기 완료 — {j.get('title') or j['command'][:30]}",
         (note + "\n\n" if note else "") + "[편집 지시서 요약]\n" + j["instructions"][:1500], files,
@@ -1459,7 +1618,8 @@ async def worker_sources(request: Request) -> dict[str, Any]:
     touch_worker(request)
     body = await request.json()
     files = [str(f)[:300] for f in (body.get("files") or [])][:500]
-    KV["worker_sources"] = {"files": files, "time": now_iso(), "worker": WORKER_SEEN["name"]}
+    music = [str(f)[:200] for f in (body.get("music") or [])][:100]
+    KV["worker_sources"] = {"files": files, "music": music, "time": now_iso(), "worker": WORKER_SEEN["name"]}
     STORE.write("kv", {"worker_sources": KV["worker_sources"]})
     return {"ok": True, "count": len(files)}
 

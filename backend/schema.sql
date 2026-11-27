@@ -81,8 +81,7 @@ create table if not exists public.commands (
 create table if not exists public.edit_jobs (
   id           text primary key,               -- e_...
   job_id       text,
-  status       text not null default 'EDIT_PENDING'
-               check (status in ('EDIT_PENDING', 'EDITING', 'CONFIRM_PENDING', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED')),
+  status       text not null default 'EDIT_PENDING',
   command      text,
   instructions text,                           -- 편집이가 쓴 편집 지시서
   clips        jsonb default '[]',             -- [{"file":"녹화본/a.mp4","start":"00:01:05","end":"00:01:20","caption":"..."}]
@@ -94,6 +93,12 @@ create table if not exists public.edit_jobs (
   updated_at   timestamptz default now()
 );
 create index if not exists edit_jobs_status_idx on public.edit_jobs (status, created_at);
+-- 작업 상태값 (예전에 만든 표도 이 줄로 새 상태값을 받게 됨 — 여러 번 실행해도 안전)
+--   장면 분석 → 미리보기 편집 → 컨펌 → 완성본 렌더링 → 완성
+alter table public.edit_jobs drop constraint if exists edit_jobs_status_check;
+alter table public.edit_jobs add constraint edit_jobs_status_check check (status in (
+  'ANALYZE_PENDING', 'ANALYZING', 'EDIT_PENDING', 'EDITING', 'CONFIRM_PENDING',
+  'RENDER_PENDING', 'RENDERING', 'DONE', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED'));
 
 -- 7) 기타 설정값 (PC 워커가 보낸 소스 파일 이름 목록 등)
 create table if not exists public.app_kv (
