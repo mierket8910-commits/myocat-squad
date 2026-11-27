@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -332,11 +333,32 @@ class SupabaseStore:
                 await self._rest("POST", "app_kv", rows, upsert=True)
 
     # ---- 파일 (Storage, 비공개 버킷) ----
+    # Supabase Storage 는 파일 이름에 한글 등 영문 밖 글자를 받지 않는다 (InvalidKey).
+    # 그래서 저장할 때만 "!" + 16진수로 바꾸고, 목록을 돌려줄 때 원래 이름으로 되돌린다.
+    _SAFE_KEY_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.()+,=@;")
+
+    @classmethod
+    def _enc_key(cls, rel: str) -> str:
+        out = []
+        for ch in rel:
+            if ch == "/" or ch in cls._SAFE_KEY_CHARS:
+                out.append(ch)
+            else:
+                out.extend(f"!{b:02X}" for b in ch.encode("utf-8"))
+        return "".join(out)
+
+    @staticmethod
+    def _dec_key(name: str) -> str:
+        if "!" not in name:
+            return name
+        return re.sub(r"(?:![0-9A-F]{2})+",
+                      lambda m: bytes.fromhex(m.group(0).replace("!", "")).decode("utf-8", "replace"), name)
+
     def _obj(self, rel: str) -> str:
         rel = rel.strip("/")
         if not rel or ".." in rel.split("/"):
             raise ValueError("잘못된 경로입니다.")
-        return quote(rel)
+        return quote(self._enc_key(rel))
 
     async def put_file(self, rel: str, data: bytes, content_type: str = "") -> None:
         assert self.http is not None
@@ -372,7 +394,7 @@ class SupabaseStore:
         assert self.http is not None
         res = await self.http.post(
             f"{self.url}/storage/v1/object/list/{self.bucket}", headers=self.headers,
-            json={"prefix": folder.strip("/"), "limit": 500, "offset": 0,
+            json={"prefix": self._enc_key(folder.strip("/")), "limit": 500, "offset": 0,
                   "sortBy": {"column": "created_at", "order": "desc"}})
         if res.status_code != 200:
             return None
@@ -381,7 +403,7 @@ class SupabaseStore:
             if not o.get("id") or str(o.get("name", "")).startswith("."):   # id 가 없으면 하위 폴더
                 continue
             meta = o.get("metadata") or {}
-            files.append({"name": o["name"], "size": int(meta.get("size") or 0),
+            files.append({"name": self._dec_key(o["name"]), "size": int(meta.get("size") or 0),
                           "mtime": o.get("created_at") or o.get("updated_at") or ""})
         return files
 
