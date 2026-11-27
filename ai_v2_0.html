@@ -546,29 +546,38 @@
 
   <!-- ==================== 5. FIXED BOTTOM VOICE & CHAT COMMAND BAR ==================== -->
   <footer class="fixed bottom-0 inset-x-0 z-40 bg-navy-950/95 backdrop-blur-lg border-t border-cyan-500/25 px-2.5 sm:px-4 pt-2.5 safe-bottom">
-    <div class="max-w-5xl mx-auto flex items-center gap-1.5 sm:gap-2">
-      <!-- Voice Input (ko-KR) -->
-      <button type="button" id="voiceBtn" onclick="toggleVoiceInput()" title="음성으로 지시하기 (한국어)"
-        class="p-2.5 sm:p-3 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-700 text-cyan-400 transition shrink-0">
-        <i data-lucide="mic" class="w-5 h-5"></i>
-      </button>
+    <div class="max-w-5xl mx-auto space-y-1.5">
+      <!-- Voice Interim Preview (grey text while speaking) -->
+      <div id="voiceInterimBar" class="hidden px-2.5 py-1.5 rounded-lg bg-navy-900/90 border border-slate-800 text-xs sm:text-sm text-slate-400 leading-relaxed break-words">
+        <span class="text-rose-400 font-bold mr-1.5">●</span><span id="voiceInterimText" class="italic"></span>
+      </div>
 
-      <!-- Target Agent Select -->
-      <select id="targetAgentSelect" aria-label="지시할 비서 선택"
-        class="bg-navy-900 border border-slate-700 text-xs sm:text-sm font-bold text-amber-300 rounded-xl px-2 sm:px-2.5 py-2.5 sm:py-3 focus:outline-none focus:border-cyan-400 shrink-0 max-w-[116px] sm:max-w-[168px]">
-      </select>
+      <div class="flex flex-wrap sm:flex-nowrap items-end gap-1.5 sm:gap-2">
+        <!-- Voice Input (ko-KR) -->
+        <button type="button" id="voiceBtn" onclick="toggleVoiceInput()" title="음성으로 지시하기 (한국어)"
+          class="p-2.5 sm:p-3 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-700 text-cyan-400 transition shrink-0 flex items-center justify-center gap-1.5">
+          <i data-lucide="mic" class="w-5 h-5 shrink-0"></i>
+          <span id="voiceBtnLabel" class="hidden text-xs font-black whitespace-nowrap">듣는 중 · 눌러서 끝내기</span>
+        </button>
 
-      <!-- Command Text Input -->
-      <input id="commandInput" type="text" placeholder="지시 내용을 말하거나 입력하세요..."
-        onkeydown="if(event.key==='Enter' && !event.isComposing) submitCommand()"
-        class="flex-1 min-w-0 bg-navy-900 border border-slate-700 rounded-xl px-3 sm:px-3.5 py-2.5 sm:py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+        <!-- Target Agent Select -->
+        <select id="targetAgentSelect" aria-label="지시할 비서 선택"
+          class="bg-navy-900 border border-slate-700 text-xs sm:text-sm font-bold text-amber-300 rounded-xl px-2 sm:px-2.5 py-2.5 sm:py-3 focus:outline-none focus:border-cyan-400 shrink-0 max-w-[116px] sm:max-w-[168px]">
+        </select>
 
-      <!-- Send Button -->
-      <button type="button" id="sendCmdBtn" onclick="submitCommand()"
-        class="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-navy-950 font-black text-sm flex items-center gap-1.5 shadow-lg shadow-cyan-500/20 transition shrink-0">
-        <i data-lucide="send" class="w-4 h-4"></i>
-        <span class="hidden sm:inline">지시</span>
-      </button>
+        <!-- Command Auto-Grow Textarea -->
+        <textarea id="commandInput" rows="1" placeholder="지시 내용을 말하거나 입력하세요..."
+          oninput="autoResizeCommandInput()"
+          onkeydown="handleCommandKeydown(event)"
+          class="flex-1 min-w-[120px] bg-navy-900 border border-slate-700 rounded-xl px-3 sm:px-3.5 py-2.5 text-base leading-6 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 resize-none overflow-y-hidden"></textarea>
+
+        <!-- Send Button -->
+        <button type="button" id="sendCmdBtn" onclick="submitCommand()"
+          class="px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-navy-950 font-black text-sm flex items-center gap-1.5 shadow-lg shadow-cyan-500/20 transition shrink-0">
+          <i data-lucide="send" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">지시</span>
+        </button>
+      </div>
     </div>
   </footer>
 
@@ -2133,10 +2142,196 @@
     }
 
     // =========================================================================
-    // 8. COMMAND SUBMISSION & VOICE INPUT (POST /api/command)
+    // 8. COMMAND SUBMISSION, AUTO-GROW INPUT & LONG VOICE INPUT (POST /api/command)
     // =========================================================================
+    const VOICE_SILENCE_TIMEOUT_MS = 60000;
     let recognition = null;
     let isRecording = false;
+    let voiceWantListening = false;
+    let voiceSilenceTimer = null;
+    let voiceRestartTimer = null;
+
+    function autoResizeCommandInput() {
+      const el = document.getElementById('commandInput');
+      if (!el) return;
+      const maxH = Math.max(120, Math.floor(window.innerHeight * 0.4));
+      el.style.height = 'auto';
+      const nextH = Math.min(el.scrollHeight, maxH);
+      el.style.height = `${nextH}px`;
+      el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
+    }
+
+    function handleCommandKeydown(event) {
+      if (event.key !== 'Enter') return;
+      if (event.isComposing || event.keyCode === 229) return;
+      const isCoarsePointer = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+      // 폰/터치 기기에서는 Enter=줄바꿈, PC에서는 Enter=전송 / Shift+Enter=줄바꿈
+      if (isCoarsePointer || event.shiftKey) return;
+      event.preventDefault();
+      submitCommand();
+    }
+
+    function setVoiceInterimPreview(text) {
+      const bar = document.getElementById('voiceInterimBar');
+      const span = document.getElementById('voiceInterimText');
+      if (!bar || !span) return;
+      const trimmed = String(text || '').trim();
+      if (trimmed) {
+        span.textContent = trimmed;
+        bar.classList.remove('hidden');
+      } else {
+        span.textContent = '';
+        bar.classList.add('hidden');
+      }
+    }
+
+    function setVoiceButtonUI(listening) {
+      const btn = document.getElementById('voiceBtn');
+      const label = document.getElementById('voiceBtnLabel');
+      if (!btn || !label) return;
+      if (listening) {
+        btn.classList.add(
+          'recording-pulse', 'bg-rose-500/20', 'border-rose-500', 'text-rose-300',
+          'px-3', 'w-full', 'sm:w-auto'
+        );
+        btn.classList.remove('bg-navy-800', 'border-slate-700', 'text-cyan-400');
+        btn.title = '듣는 중 · 눌러서 끝내기';
+        label.classList.remove('hidden');
+      } else {
+        btn.classList.remove(
+          'recording-pulse', 'bg-rose-500/20', 'border-rose-500', 'text-rose-300',
+          'px-3', 'w-full', 'sm:w-auto'
+        );
+        btn.classList.add('bg-navy-800', 'border-slate-700', 'text-cyan-400');
+        btn.title = '음성으로 지시하기 (한국어)';
+        label.classList.add('hidden');
+      }
+    }
+
+    function clearVoiceTimers() {
+      if (voiceSilenceTimer) { clearTimeout(voiceSilenceTimer); voiceSilenceTimer = null; }
+      if (voiceRestartTimer) { clearTimeout(voiceRestartTimer); voiceRestartTimer = null; }
+    }
+
+    function resetVoiceSilenceTimer() {
+      if (voiceSilenceTimer) clearTimeout(voiceSilenceTimer);
+      voiceSilenceTimer = setTimeout(() => {
+        if (!voiceWantListening) return;
+        stopVoiceInput(false);
+        showToast('60초 동안 음성이 없어 음성 인식을 종료했습니다.', 'info');
+      }, VOICE_SILENCE_TIMEOUT_MS);
+    }
+
+    function stopVoiceInput(notify = false) {
+      voiceWantListening = false;
+      isRecording = false;
+      clearVoiceTimers();
+      setVoiceInterimPreview('');
+      setVoiceButtonUI(false);
+      if (recognition) {
+        try { recognition.stop(); } catch {}
+      }
+      if (notify) {
+        showToast('음성 인식을 종료했습니다.', 'info');
+      }
+    }
+
+    function startVoiceRecognitionSession() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return;
+
+      const rec = new SR();
+      recognition = rec;
+      rec.lang = 'ko-KR';
+      rec.continuous = true;
+      rec.interimResults = true;
+
+      rec.onstart = () => {
+        if (recognition !== rec) return;
+        isRecording = true;
+        setVoiceButtonUI(true);
+        // 자동 재시작 때마다 60초를 다시 세면 영원히 안 끝나므로, 처음 시작할 때만 시계를 건다
+        if (!voiceSilenceTimer) resetVoiceSilenceTimer();
+      };
+
+      rec.onspeechstart = () => {
+        if (recognition !== rec) return;
+        resetVoiceSilenceTimer();
+      };
+
+      rec.onresult = (e) => {
+        if (recognition !== rec) return;
+        resetVoiceSilenceTimer();
+        let finalChunk = '';
+        let interimChunk = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const res = e.results[i];
+          const text = res?.[0]?.transcript || '';
+          if (res.isFinal) {
+            finalChunk += text;
+          } else {
+            interimChunk += text;
+          }
+        }
+
+        if (finalChunk.trim()) {
+          const input = document.getElementById('commandInput');
+          const cleanFinal = finalChunk.trim();
+          if (input.value) {
+            input.value += /\s$/.test(input.value) ? cleanFinal : ` ${cleanFinal}`;
+          } else {
+            input.value = cleanFinal;
+          }
+          autoResizeCommandInput();
+          input.scrollTop = input.scrollHeight;
+        }
+        setVoiceInterimPreview(interimChunk);
+      };
+
+      rec.onerror = (e) => {
+        if (recognition !== rec) return;
+        const err = e?.error || '';
+        if (err === 'no-speech') return; // 잠깐 침묵은 무시하고 계속 듣기
+        if (err === 'aborted' && !voiceWantListening) return;
+
+        if (err === 'not-allowed' || err === 'service-not-allowed') {
+          stopVoiceInput(false);
+          showToast('마이크 권한이 거부되었습니다. 브라우저 설정에서 허용해주세요.', 'error');
+        } else if (err === 'audio-capture') {
+          stopVoiceInput(false);
+          showToast('마이크를 찾을 수 없습니다. 기기 마이크 설정을 확인해주세요.', 'error');
+        } else if (err === 'network') {
+          stopVoiceInput(false);
+          showToast('음성 인식 네트워크 오류가 발생했습니다. 다시 시도해주세요.', 'warning');
+        }
+      };
+
+      rec.onend = () => {
+        if (recognition !== rec) return;
+        isRecording = false;
+        setVoiceInterimPreview('');
+        if (voiceWantListening) {
+          if (voiceRestartTimer) clearTimeout(voiceRestartTimer);
+          voiceRestartTimer = setTimeout(() => {
+            if (!voiceWantListening) return;
+            try {
+              startVoiceRecognitionSession();
+            } catch {
+              stopVoiceInput(false);
+            }
+          }, 180);
+        } else {
+          setVoiceButtonUI(false);
+        }
+      };
+
+      try {
+        rec.start();
+      } catch {
+        stopVoiceInput(false);
+        showToast('음성 인식을 시작하지 못했습니다. 다시 눌러주세요.', 'warning');
+      }
+    }
 
     function toggleVoiceInput() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2144,48 +2339,27 @@
         showToast('이 브라우저는 음성 인식을 지원하지 않습니다. Chrome 또는 Edge를 사용해주세요.', 'warning');
         return;
       }
-      if (isRecording && recognition) {
-        recognition.stop();
+      if (voiceWantListening || isRecording) {
+        stopVoiceInput(true);
         return;
       }
 
-      recognition = new SR();
-      recognition.lang = 'ko-KR';
-      recognition.interimResults = false;
-      const btn = document.getElementById('voiceBtn');
-
-      recognition.onstart = () => {
-        isRecording = true;
-        btn.classList.add('recording-pulse', 'bg-rose-500/20', 'border-rose-500', 'text-rose-400');
-        showToast('듣고 있습니다... 말씀해주세요!', 'info');
-      };
-      recognition.onresult = (e) => {
-        const transcript = e.results?.[0]?.[0]?.transcript || '';
-        if (transcript) {
-          const input = document.getElementById('commandInput');
-          input.value = input.value ? `${input.value} ${transcript}` : transcript;
-          input.focus();
-          showToast('음성 인식 완료! 확인 후 지시 버튼을 누르세요.', 'success');
-        }
-      };
-      recognition.onerror = (e) => {
-        if (e.error === 'not-allowed') {
-          showToast('마이크 권한이 거부되었습니다. 브라우저 설정에서 허용해주세요.', 'error');
-        } else if (e.error !== 'no-speech') {
-          showToast('음성 인식 중 오류가 발생했습니다.', 'warning');
-        }
-      };
-      recognition.onend = () => {
-        isRecording = false;
-        btn.classList.remove('recording-pulse', 'bg-rose-500/20', 'border-rose-500', 'text-rose-400');
-      };
-      recognition.start();
+      voiceWantListening = true;
+      setVoiceButtonUI(true);
+      showToast('듣고 있습니다... 말씀이 끝나면 마이크 버튼을 다시 누르세요.', 'info');
+      startVoiceRecognitionSession();
     }
+
+    window.addEventListener('resize', autoResizeCommandInput);
 
     async function submitCommand() {
       const input = document.getElementById('commandInput');
       const command = input.value.trim();
       if (!command) return;
+
+      if (voiceWantListening || isRecording) {
+        stopVoiceInput(false);
+      }
 
       const target = document.getElementById('targetAgentSelect').value || 'chonggwal';
       const btn = document.getElementById('sendCmdBtn');
@@ -2198,6 +2372,7 @@
           json: { command, target }
         });
         input.value = '';
+        autoResizeCommandInput();
         playBeep('success');
         const tDisp = getAgentDisplay(target);
         showToast(`${tDisp.name}에게 지시를 전달했습니다! 백그라운드에서 작업을 시작합니다.`, 'success');
