@@ -111,6 +111,13 @@ alter table public.commands     enable row level security;
 alter table public.edit_jobs    enable row level security;
 alter table public.app_kv       enable row level security;
 
+-- 서버(service_role) 키에 읽기·쓰기 권한 주기
+-- (요즘 Supabase 는 SQL 로 만든 표에 권한을 자동으로 주지 않음 → 없으면 'permission denied' 오류)
+-- anon·authenticated(공개 키)에는 주지 않습니다.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to service_role;
+
 -- 기본 위임 규칙 한 줄
 insert into public.squad_policy (id) values (1) on conflict (id) do nothing;
 
