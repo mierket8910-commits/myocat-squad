@@ -97,7 +97,7 @@ create index if not exists edit_jobs_status_idx on public.edit_jobs (status, cre
 --   장면 분석 → 미리보기 편집 → 컨펌 → 완성본 렌더링 → 완성
 alter table public.edit_jobs drop constraint if exists edit_jobs_status_check;
 alter table public.edit_jobs add constraint edit_jobs_status_check check (status in (
-  'ANALYZE_PENDING', 'ANALYZING', 'EDIT_PENDING', 'EDITING', 'CONFIRM_PENDING',
+  'PREMIERE_PENDING', 'PREMIERE_EDITING', 'ANALYZE_PENDING', 'ANALYZING', 'EDIT_PENDING', 'EDITING', 'CONFIRM_PENDING',
   'RENDER_PENDING', 'RENDERING', 'DONE', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED'));
 
 -- 7) 기타 설정값 (PC 워커가 보낸 소스 파일 이름 목록 등)

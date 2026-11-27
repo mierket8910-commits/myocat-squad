@@ -16,6 +16,7 @@ PC가 켜져 있는 동안 30초마다 클라우드 서버에 할 일이 있는�
 
 from __future__ import annotations
 
+import json
 import os
 import random
 import re
@@ -54,6 +55,12 @@ CAPTION_FONT = env("CAPTION_FONT", r"C:\Windows\Fonts\malgunbd.ttf")
 MUSIC_DIR = Path(env("MUSIC_DIR").strip('"')) if env("MUSIC_DIR") else None   # 저작권 걱정 없는 배경음악 폴더
 MUSIC_VOLUME = float(env("MUSIC_VOLUME", "0.18") or 0.18)                       # 게임 소리 대비 음악 크기
 FINAL_CRF = int(env("FINAL_CRF", "20") or 20)                                    # 완성본 화질 (낮을수록 고화질·큰 용량)
+# 프리미어 편집 (Claude Code 무인 실행)
+CLAUDE_CMD = env("CLAUDE_CMD", "claude")
+PREMIERE_ROOM = Path(env("PREMIERE_ROOM") or (BASE / "편집실"))
+PREMIERE_TIMEOUT_MIN = int(env("PREMIERE_TIMEOUT_MIN", "240") or 240)
+PREMIERE_DIRS = [Path(p.strip()) for p in env(
+    "PREMIERE_DIRS", r"C:\pm;D:\;I:\;E:\;" + str(Path.home() / ".claude" / "projects")).split(";") if p.strip()]
 # 이풋볼 화면 왼쪽 위 스코어판 위치 (화면 비율: x,y,너비,높이). 타임라인 시트에 확대해 붙여 편집이가 스코어를 읽는다
 try:
     SCOREBOARD_CROP = tuple(float(v) for v in env("SCOREBOARD_CROP", "0.035,0.042,0.335,0.055").split(","))[:4]
@@ -452,6 +459,124 @@ def process(c: httpx.Client, job: dict) -> None:
     log(f"[{jid}] 상태 → 컨펌 대기")
 
 
+# ---------------------------------------------------------------------------
+# 프리미어 편집: 이 PC의 Claude Code 를 무인으로 실행해 Premiere 로 직접 편집 (편집실\CLAUDE.md 규칙)
+# ---------------------------------------------------------------------------
+def find_claude() -> str | None:
+    cand = CLAUDE_CMD or "claude"
+    if Path(cand).is_file():
+        return cand
+    return shutil.which(cand) or shutil.which("claude.cmd")
+
+
+def write_brief(job: dict, job_dir: Path) -> Path:
+    plan = (job.get("result") or {}).get("plan") or {}
+    lines = [f"# 편집 지시서 — 작업 {job['id']}", "",
+             f"작업 폴더 (여기에 progress.txt, result.json, preview.mp4, final\\ 을 만든다): {job_dir}", "",
+             "## 묘캣님 지시", job.get("command") or "", ""]
+    brief = (plan.get("brief") or "").strip()
+    if brief and brief != (job.get("command") or "").strip():
+        lines += ["## 편집이(서버)가 정리한 내용", brief, ""]
+    lines += ["## 소스 폴더", *[f"- {d}" for d in SOURCE_DIRS], ""]
+    if MUSIC_DIR:
+        lines += [f"## 배경음악 폴더\n- {MUSIC_DIR}", ""]
+    if plan.get("reviseOf"):
+        prev = plan.get("prevResult") or {}
+        lines += ["## 수정 작업 (묘캣님이 미리보기를 반려함)",
+                  f"반려 사유: {plan.get('feedback') or '(사유 없음)'}",
+                  f"이전 프로젝트: {prev.get('project') or '(모름)'}",
+                  f"이전 시퀀스: {', '.join(prev.get('sequences') or []) or '(모름)'}",
+                  f"이전 완성본: {prev.get('final') or '(모름)'}",
+                  f"이전 요약: {prev.get('summary') or ''}",
+                  "→ 이전 프로젝트를 열고 시퀀스를 _v2 로 복제해 반려 사유만 고쳐라. 처음부터 다시 만들지 마라.", ""]
+    path = job_dir / "brief.md"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def make_phone_preview(src: Path, out: Path) -> bool:
+    """완성본에서 폰 확인용 저용량 사본(720p, MAX_UPLOAD_MB 이하)을 만든다."""
+    info = probe(src)
+    total = max(1.0, info["duration"])
+    kbps = int(max(300, min(4000, MAX_UPLOAD_MB * 1024 * 8 * 0.9 / total - 128)))
+    vf = "scale=-2:720" if info["width"] >= info["height"] else "scale=720:-2"
+    r = run_ffmpeg(["-y", "-i", str(src), "-vf", vf + ",format=yuv420p", "-c:v", "libx264", "-preset", "veryfast",
+                    "-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.4)}k", "-bufsize", f"{kbps * 2}k",
+                    "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(out)])
+    return r.returncode == 0 and out.exists() and out.stat().st_size <= MAX_UPLOAD_MB * 1024 * 1024
+
+
+def premiere_job(c: httpx.Client, job: dict) -> None:
+    jid = job["id"]
+    claude = find_claude()
+    if not claude:
+        raise RuntimeError("이 PC에서 Claude Code(claude 명령)를 찾지 못했습니다. worker\\.env 의 CLAUDE_CMD 를 확인하세요.")
+    job_dir = PREMIERE_ROOM / "작업" / jid
+    job_dir.mkdir(parents=True, exist_ok=True)
+    brief = write_brief(job, job_dir)
+    progress, result_file, out_log = job_dir / "progress.txt", job_dir / "result.json", job_dir / "claude_output.txt"
+    for p in (progress, result_file):
+        if p.exists():
+            p.unlink()
+    prompt = (f"묘캣님의 새 프리미어 편집 작업이다. 이 폴더의 CLAUDE.md 규칙을 따르고, 지시서 {brief} 를 먼저 읽어라. "
+              f"진행 상황은 {progress} 에 한 줄씩, 끝나면 {result_file} 를 써라. 질문하지 말고 끝까지 진행해라.")
+    cmd = [claude, "-p", "--permission-mode", "acceptEdits",
+           "--allowedTools", "Bash", "Read", "Write", "Edit", "Glob", "Grep", "mcp__premiere-pro",
+           "--add-dir", *[str(d) for d in PREMIERE_DIRS]]
+    log(f"[{jid}] Claude Code 로 프리미어 편집 시작 (최대 {PREMIERE_TIMEOUT_MIN}분): {job.get('command', '')[:60]}")
+    api(c, "POST", f"/api/worker/jobs/{jid}/progress", json={"text": "PC에서 Claude Code 를 실행했습니다. Premiere 를 켜고 편집 기준을 읽는 중…"})
+    with out_log.open("w", encoding="utf-8", errors="replace") as out:
+        proc = subprocess.Popen(cmd, cwd=str(PREMIERE_ROOM), stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
+                                creationflags=NO_WINDOW)
+        proc.stdin.write(prompt.encode("utf-8"))
+        proc.stdin.close()
+        sent, started = 0, time.time()
+        while proc.poll() is None:
+            time.sleep(20)
+            try:
+                lines = [l.strip() for l in progress.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+            except OSError:
+                lines = []
+            if len(lines) > sent:
+                try:
+                    api(c, "POST", f"/api/worker/jobs/{jid}/progress", json={"text": "\n".join(lines[sent:])[-1500:]})
+                    sent = len(lines)
+                    log(f"[{jid}] 진행: {lines[-1][:80]}")
+                except Exception as e:
+                    log(f"[{jid}] 진행 보고 실패: {e}")
+            if time.time() - started > PREMIERE_TIMEOUT_MIN * 60:
+                proc.kill()
+                raise RuntimeError(f"프리미어 편집이 {PREMIERE_TIMEOUT_MIN}분을 넘겨 멈췄습니다. PC에서 Premiere 상태를 확인해 주세요.")
+    tail = out_log.read_text(encoding="utf-8", errors="replace")[-1500:]
+    try:
+        res = json.loads(result_file.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        raise RuntimeError(f"Claude Code 가 result.json 을 남기지 않고 끝났습니다 (종료 코드 {proc.returncode}).\n{tail}")
+    if not res.get("ok"):
+        raise RuntimeError(f"프리미어 편집을 끝내지 못했습니다.\n{res.get('summary') or tail}")
+    # 폰 확인용 미리보기
+    uploaded = []
+    pv = Path(str(res.get("preview") or ""))
+    if not (pv.is_file() and pv.stat().st_size <= MAX_UPLOAD_MB * 1024 * 1024):
+        final = Path(str(res.get("final") or ""))
+        if final.is_dir():
+            vids = sorted(final.glob("*.mp4"), key=lambda p: p.stat().st_size, reverse=True)
+            final = vids[0] if vids else final
+        pv = job_dir / "preview_auto.mp4"
+        if not (final.is_file() and make_phone_preview(final, pv)):
+            pv = None
+    if pv:
+        uploaded.append(upload_file(c, jid, pv, "video/mp4"))
+    summary = str(res.get("summary") or "")
+    note = (f"PC({WORKER_NAME})의 Claude Code 가 Premiere 로 편집했습니다.\n\n{summary}\n\n"
+            f"- 프로젝트: {res.get('project') or '-'}\n- 완성본: {res.get('final') or '-'}"
+            + ("" if uploaded else "\n- (폰용 미리보기를 만들지 못했습니다. PC에서 완성본을 확인해 주세요.)"))
+    info = {k: res.get(k) for k in ("project", "sequences", "final", "summary", "title")}
+    info["localDir"] = str(job_dir)
+    api(c, "POST", f"/api/worker/jobs/{jid}/complete", json={"files": uploaded, "note": note, "premiere": info})
+    log(f"[{jid}] 프리미어 편집 완료 → 컨펌 대기")
+
+
 def upload_file(c: httpx.Client, jid: str, path: Path, mime: str) -> dict:
     with path.open("rb") as f:
         return api(c, "POST", f"/api/worker/jobs/{jid}/files", files={"file": (path.name, f, mime)})["file"]
@@ -794,14 +919,15 @@ def main() -> None:
                     log(f"소스 파일 이름 {n}개를 서버에 알렸습니다")
                     last_sources = time.time()
                 jobs = api(c, "GET", "/api/worker/jobs",
-                           params={"status": "ANALYZE_PENDING,EDIT_PENDING,RENDER_PENDING"}).get("jobs", [])
+                           params={"status": "PREMIERE_PENDING,ANALYZE_PENDING,EDIT_PENDING,RENDER_PENDING"}).get("jobs", [])
                 for job in jobs:
                     try:
                         job = api(c, "POST", f"/api/worker/jobs/{job['id']}/claim").get("job") or job
                     except RuntimeError as e:
                         log(f"[{job['id']}] 가져오지 못함: {e}")
                         continue
-                    step = {"ANALYZING": ("장면 분석", analyze_job), "EDITING": ("미리보기 편집", process),
+                    step = {"PREMIERE_EDITING": ("프리미어 편집", premiere_job),
+                            "ANALYZING": ("장면 분석", analyze_job), "EDITING": ("미리보기 편집", process),
                             "RENDERING": ("완성본 렌더링", render_final)}.get(job.get("status"), ("미리보기 편집", process))
                     log(f"[{job['id']}] {step[0]} 시작: {job.get('title') or job.get('command', '')[:40]}")
                     try:

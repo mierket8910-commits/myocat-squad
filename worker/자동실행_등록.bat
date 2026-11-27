@@ -2,7 +2,7 @@
 cd /d "%~dp0"
 title 묘캣 편집이 워커 자동 실행 등록
 
-rem ---- 관리자 권한 확인 (PC 부팅 때 로그인 없이 실행하려면 필요) ----
+rem ---- 관리자 권한 확인 (작업 스케줄러 등록에 필요) ----
 net session > nul 2>&1
 if not errorlevel 1 goto admin
 echo 관리자 권한이 필요합니다. 잠시 후 뜨는 창에서 '예'를 눌러 주세요.
@@ -20,11 +20,13 @@ echo 먼저 워커실행.bat 을 한 번 더블클릭해서 .env 설정을 끝내 주세요.
 goto fail
 
 :register
-schtasks /create /tn "MyocatEditorWorker" /tr "\"%~dp0워커_자동.bat\"" /sc onstart /delay 0001:00 /ru SYSTEM /rl HIGHEST /f
+rem 프리미어 편집은 화면(로그인한 내 계정)이 있어야 해서 "로그인할 때" 내 계정으로 실행한다
+schtasks /create /tn "MyocatEditorWorker" /tr "\"%~dp0워커_자동.bat\"" /sc onlogon /delay 0000:30 /ru "%USERDOMAIN%\%USERNAME%" /it /rl HIGHEST /f
 if errorlevel 1 goto regfail
 schtasks /run /tn "MyocatEditorWorker" > nul
 echo.
-echo 등록 완료! 이제 PC를 켜면 로그인하지 않아도 1분 뒤 편집이 워커가 자동으로 시작됩니다.
+echo 등록 완료! 이제 PC를 켜고 내 계정으로 로그인하면 30초 뒤 편집이 워커가 자동으로 시작됩니다.
+echo 원격으로 켤 때도 로그인까지 되어야 프리미어 편집이 됩니다. 자동 로그인을 켜 두면 편합니다.
 echo 지금도 백그라운드에서 시작했습니다. 진행 기록은 worker 폴더의 worker.log 에 남습니다.
 echo 끄고 싶으면 자동실행_해제.bat 을 실행하세요.
 goto fail

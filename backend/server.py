@@ -553,15 +553,21 @@ def source_listing(limit: int = 80) -> str:
 #   ANALYZE_PENDING → ANALYZING  : 소리 큰 순간 찾기 + 화면 캡처 → 편집이가 화면을 보고 컷 결정
 #   EDIT_PENDING    → EDITING    : 480p 미리보기 + Premiere XML → CONFIRM_PENDING(컨펌 대기)
 #   (승인) RENDER_PENDING → RENDERING : 1080p 완성본(쇼츠·자막·BGM·줌) → DONE
-EDIT_STATUSES = ("ANALYZE_PENDING", "ANALYZING", "EDIT_PENDING", "EDITING", "CONFIRM_PENDING",
-                 "RENDER_PENDING", "RENDERING", "DONE", "APPROVED", "REJECTED", "FAILED", "CANCELLED")
-EDIT_STATUS_LABEL = {"ANALYZE_PENDING": "장면 분석 대기", "ANALYZING": "장면 분석 중",
+#   (프리미어 모드) PREMIERE_PENDING → PREMIERE_EDITING : PC의 Claude Code 가 Premiere 로 편집 → CONFIRM_PENDING
+#                   승인 → DONE / 반려 → 같은 프로젝트에서 고치는 새 PREMIERE 작업
+EDIT_STATUSES = ("PREMIERE_PENDING", "PREMIERE_EDITING", "ANALYZE_PENDING", "ANALYZING", "EDIT_PENDING", "EDITING",
+                 "CONFIRM_PENDING", "RENDER_PENDING", "RENDERING", "DONE", "APPROVED", "REJECTED", "FAILED", "CANCELLED")
+EDIT_ENGINE = (env("EDIT_ENGINE", "premiere") or "premiere").lower()   # premiere | ffmpeg
+EDIT_STATUS_LABEL = {"PREMIERE_PENDING": "프리미어 편집 대기", "PREMIERE_EDITING": "프리미어 편집 중",
+                     "ANALYZE_PENDING": "장면 분석 대기", "ANALYZING": "장면 분석 중",
                      "EDIT_PENDING": "편집 대기", "EDITING": "편집 중", "CONFIRM_PENDING": "컨펌 대기",
                      "RENDER_PENDING": "완성본 대기", "RENDERING": "완성본 만드는 중", "DONE": "완성",
                      "APPROVED": "승인", "REJECTED": "반려", "FAILED": "실패", "CANCELLED": "취소"}
-CLAIM_NEXT = {"ANALYZE_PENDING": "ANALYZING", "EDIT_PENDING": "EDITING", "RENDER_PENDING": "RENDERING"}
+CLAIM_NEXT = {"PREMIERE_PENDING": "PREMIERE_EDITING", "ANALYZE_PENDING": "ANALYZING", "EDIT_PENDING": "EDITING",
+              "RENDER_PENDING": "RENDERING"}
 WORKER_SEEN: dict[str, Any] = {"time": 0.0, "name": ""}
 STALE_EDITING_SECONDS = 2 * 3600
+STALE_PREMIERE_SECONDS = 8 * 3600   # 프리미어 편집은 몇 시간 걸릴 수 있다
 MAX_ANALYZE_FILES = 3
 MAX_VISION_IMAGES = 16
 
@@ -615,7 +621,28 @@ def clip_lines(clips: list[dict[str, Any]]) -> str:
                      for c in clips[:12])
 
 
+def create_premiere_job(job_id: str, command: str, brief: str = "", revise_of: dict[str, Any] | None = None,
+                        feedback: str = "") -> dict[str, Any]:
+    """프리미어 모드: PC 워커가 Claude Code 를 실행해 Premiere 로 직접 편집한다 (서버는 AI 를 부르지 않음)."""
+    plan: dict[str, Any] = {"engine": "premiere", "brief": brief[:6000]}
+    if revise_of:   # 반려 → 같은 프로젝트에서 고치기
+        prev = (revise_of.get("result") or {})
+        plan.update({"reviseOf": revise_of["id"], "feedback": feedback[:3000],
+                     "prevResult": {k: prev.get(k) for k in ("project", "sequences", "final", "summary", "localDir")}})
+    job = {"id": f"e_{int(time.time())}_{secrets.token_hex(3)}", "jobId": job_id, "status": "PREMIERE_PENDING",
+           "command": command[:2000], "title": (revise_of or {}).get("title", ""), "instructions": brief[:12000],
+           "clips": [], "result": {"plan": plan}, "error": "", "worker": "", "feedItemId": "", "createdAt": now_iso()}
+    save_edit_job(job)
+    what = "반려 사유를 반영해 같은 프리미어 프로젝트에서 고칩니다." if revise_of else \
+        "PC에서 Premiere 를 켜고 새 프로젝트를 만들어, 그동안 쌓인 묘캣 편집 기준(쇼츠 양식·골 줌·자막·효과음·음량)대로 편집합니다."
+    new_item(job_id, "pyeonjip", "owner", "status", "프리미어 편집 대기",
+             what + "\n" + worker_where() + "\n편집은 영상 길이에 따라 30분~2시간 걸릴 수 있고, 진행 상황이 여기에 계속 올라옵니다.")
+    return job
+
+
 def create_edit_job(job_id: str, command: str, edit_text: str) -> dict[str, Any] | None:
+    if EDIT_ENGINE == "premiere":
+        return create_premiere_job(job_id, command, edit_text)
     body, plan = parse_edit_plan(edit_text)
     clips, analyze = plan["clips"], plan["analyze"]
     if not clips and not analyze:
@@ -928,6 +955,10 @@ async def run_publish_prep(job_id: str, command: str, outputs: dict[str, str]) -
 
 
 async def run_single(job_id: str, agent_id: str, command: str) -> None:
+    if agent_id == "pyeonjip" and EDIT_ENGINE == "premiere":
+        # 편집은 PC의 Claude Code 가 Premiere 로 직접 한다 → 서버에서는 AI 를 부르지 않고 바로 맡긴다
+        create_premiere_job(job_id, command, command)
+        return
     r = await run_agent(job_id, agent_id, command, command, {})
     if agent_id == "pyeonjip":
         # 컨펌은 PC 워커가 미리보기 영상을 올린 뒤에 받는다.
@@ -1026,6 +1057,24 @@ def apply_decision(item: dict[str, Any], decision: str, feedback: str) -> None:
 
     if meta.get("editJob"):   # 편집 미리보기 영상에 대한 결정
         ej = EDIT_JOBS.get(meta["editJob"])
+        if ej and ((ej.get("result") or {}).get("plan") or {}).get("engine") == "premiere":
+            if decision == "approved":
+                ej["status"] = "DONE"
+                save_edit_job(ej)
+                res = ej.get("result") or {}
+                new_item(job_id, "pyeonjip", "owner", "status", "프리미어 편집 승인 — 완성",
+                         "완성본과 프리미어 프로젝트는 PC에 있습니다.\n"
+                         + "\n".join(f"- {k}: {res[k]}" for k in ("final", "project") if res.get(k)))
+                outputs = {"pyeonjip": ej.get("instructions") or ej["command"]}
+                start_job(lambda: run_publish_prep(job_id, ej["command"], outputs), job_id + "_pub")
+            else:
+                ej["status"] = "REJECTED"
+                save_edit_job(ej)
+                if feedback:
+                    new_item(job_id, "chonggwal", "pyeonjip", "dispatch", "편집이에게 수정 지시", feedback)
+                    create_premiere_job(job_id, ej["command"], ej.get("instructions") or "", revise_of=ej,
+                                        feedback=feedback)
+            return
         if ej:   # 승인하면 PC 워커가 1080p 완성본을 만든다
             ej["status"] = "RENDER_PENDING" if decision == "approved" else "REJECTED"
             save_edit_job(ej)
@@ -1525,8 +1574,9 @@ async def worker_jobs(request: Request, status: str = "EDIT_PENDING") -> dict[st
 
 def is_stale(j: dict[str, Any]) -> bool:
     """처리 중(~ING)인데 2시간 넘게 소식이 없으면 PC가 꺼진 것으로 보고 다시 가져갈 수 있게 한다."""
+    limit = STALE_PREMIERE_SECONDS if j["status"] == "PREMIERE_EDITING" else STALE_EDITING_SECONDS
     return j["status"] in CLAIM_NEXT.values() and bool(j.get("updatedAt")) and \
-        (datetime.now(KST) - datetime.fromisoformat(j["updatedAt"])).total_seconds() > STALE_EDITING_SECONDS
+        (datetime.now(KST) - datetime.fromisoformat(j["updatedAt"])).total_seconds() > limit
 
 
 def get_edit_job(job_id: str) -> dict[str, Any]:
@@ -1549,10 +1599,27 @@ async def worker_claim(edit_id: str, request: Request) -> dict[str, Any]:
     pc = WORKER_SEEN["name"]
     what = {"ANALYZING": ("장면 분석 중 (PC 워커)", f"{pc} PC가 영상에서 소리 큰 순간을 찾고 화면을 캡처하고 있습니다."),
             "EDITING": ("편집 중 (PC 워커)", f"{pc} PC가 컷 {len(j.get('clips') or [])}개로 미리보기 영상을 만들고 있습니다."),
-            "RENDERING": ("완성본 만드는 중 (PC 워커)", f"{pc} PC가 1080p 완성본을 만들고 있습니다. 몇 분 걸립니다.")}[j["status"]]
+            "RENDERING": ("완성본 만드는 중 (PC 워커)", f"{pc} PC가 1080p 완성본을 만들고 있습니다. 몇 분 걸립니다."),
+            "PREMIERE_EDITING": ("프리미어 편집 시작 (PC)", f"{pc} PC에서 Claude Code 가 Premiere 를 켜고 편집을 시작했습니다.")}[j["status"]]
     set_status("pyeonjip", "working", what[0])
     new_item(j["jobId"], "pyeonjip", "owner", "status", *what)
     return {"ok": True, "job": public_edit_job(j)}
+
+
+@app.post("/api/worker/jobs/{edit_id}/progress")
+async def worker_progress(edit_id: str, request: Request) -> dict[str, Any]:
+    """오래 걸리는 프리미어 편집의 진행 상황을 피드에 올린다 (워커가 바뀔 때만 보냄)."""
+    touch_worker(request)
+    j = get_edit_job(edit_id)
+    if j["status"] not in CLAIM_NEXT.values():
+        raise HTTPException(status_code=409, detail="처리 중인 작업이 아닙니다.")
+    body = await request.json()
+    text = str(body.get("text") or "").strip()[:1500]
+    if text:
+        save_edit_job(j)   # updatedAt 갱신 → 오래 걸려도 '멈춤'으로 보지 않음
+        set_status("pyeonjip", "working", text.splitlines()[0][:60])
+        new_item(j["jobId"], "pyeonjip", "owner", "status", "프리미어 편집 진행 중", text)
+    return {"ok": True}
 
 
 @app.post("/api/worker/jobs/{edit_id}/analysis")
@@ -1603,9 +1670,16 @@ async def worker_complete(edit_id: str, request: Request) -> dict[str, Any]:
     """미리보기 업로드가 끝나면 상태를 '컨펌 대기(CONFIRM_PENDING)'로 바꾸고 묘캣님께 컨펌 요청."""
     touch_worker(request)
     j = get_edit_job(edit_id)
-    if j["status"] not in ("EDITING", "RENDERING"):
+    if j["status"] not in ("EDITING", "RENDERING", "PREMIERE_EDITING"):
         raise HTTPException(status_code=409, detail="편집 중인 작업이 아닙니다.")
     body = await request.json()
+    if j["status"] == "PREMIERE_EDITING":   # 프리미어 결과(프로젝트·완성본 경로)를 기억해 둔다 → 반려 시 이어서 수정
+        info = body.get("premiere") if isinstance(body.get("premiere"), dict) else {}
+        j.setdefault("result", {}).update({k: str(info.get(k) or "")[:500] if not isinstance(info.get(k), list)
+                                           else [str(x)[:200] for x in info[k]][:20]
+                                           for k in ("project", "sequences", "final", "summary", "localDir")})
+        if info.get("title"):
+            j["title"] = str(info["title"])[:100]
     files = [f for f in (body.get("files") or []) if isinstance(f, dict) and str(f.get("url", "")).startswith("/media/")]
     note = str(body.get("note") or "")[:3000]
     files.sort(key=lambda f: 0 if f.get("type") == "video" else 1)   # 영상을 맨 앞에
