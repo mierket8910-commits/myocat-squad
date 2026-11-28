@@ -963,6 +963,7 @@ async def run_publish_prep(job_id: str, command: str, outputs: dict[str, str]) -
 # 검색이 정기 정보 수집 → 디잔이 멤버십 이미지 → 검수이 → 총괄이 → 묘캣님 컨펌 → 올림이 게시 준비
 # ---------------------------------------------------------------------------
 INTEL_STATE: dict[str, Any] = {"running": False}
+INTEL_MAX_TOOL_USES = int(env("INTEL_MAX_TOOL_USES", "25") or 25)   # 검색·페이지 열기 각각의 최대 횟수
 
 
 def intel_sources(cfg: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1000,8 +1001,9 @@ async def intel_research(cfg: dict[str, Any], seen: list[str]) -> dict[str, Any]
     if AI_PROVIDER == "gemini":
         raw = await call_gemini(system, user, True, MODELS["gemini"]["heavy"])
     else:
+        # 정보원 6곳 이상 + 세계 검색 + 원문 확인까지 하려면 10회로는 모자라 중간에 멈췄다 (2026-11-28)
         raw = await call_claude(system, user, True, MODELS["claude"]["heavy"], MODELS["effort"]["heavy"],
-                                web_fetch=True, max_searches=10)
+                                web_fetch=True, max_searches=INTEL_MAX_TOOL_USES)
     data = parse_json_object(raw[raw.rfind('{"items"'):] if '{"items"' in raw else raw)
     data.setdefault("items", [])
     return data
