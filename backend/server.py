@@ -1062,8 +1062,8 @@ async def run_intel(job_id: str, manual: bool = False) -> None:
                 fresh.append(it)
                 urls.add(u)
         fresh = fresh[:cfg["max_items"]]
-        # 기억: 이미 본 주소, 새로 찾은 신뢰 정보원, 마지막 수집 시각
-        KV["intel_seen"] = (seen + [str(i["url"]) for i in fresh])[-500:]
+        # 기억: 새로 찾은 신뢰 정보원, 마지막 수집 시각. ('이미 전달함'은 최종 보고까지 만든 뒤에만 기록 →
+        #  중간에 서버가 재시작돼 끊겨도 다음 수집에서 다시 처리된다)
         extra = KV.get("intel_extra_sources") or []
         known = {s.get("url") for s in extra} | {s["url"] for s in cfg["sources"]}
         for s in data.get("new_sources") or []:
@@ -1073,7 +1073,7 @@ async def run_intel(job_id: str, manual: bool = False) -> None:
                 known.add(s["url"])
         KV["intel_extra_sources"] = extra[-30:]
         KV["intel_last"] = {"time": now_iso(), "found": len(fresh), "notes": str(data.get("notes") or "")[:500]}
-        STORE.write("kv", {k: KV[k] for k in ("intel_seen", "intel_extra_sources", "intel_last")})
+        STORE.write("kv", {k: KV[k] for k in ("intel_extra_sources", "intel_last")})
         set_status("geomsaek", "idle")
         if not fresh:
             new_item(job_id, "geomsaek", "owner", "research", "정기 수집: 새 심층 정보 없음",
@@ -1105,6 +1105,8 @@ async def run_intel(job_id: str, manual: bool = False) -> None:
                  design["media"] + [doc], {"level": "owner", "state": "pending", "reason": "멤버십 게시물은 묘캣님 확인 필요"},
                  extra={"membership": {"items": fresh, "content": design["content"], "media": design["media"]},
                         "kinds": ["design"], "command": "멤버십 정보 브리핑"})
+        KV["intel_seen"] = ([str(u) for u in (KV.get("intel_seen") or [])] + [str(i["url"]) for i in fresh])[-500:]
+        STORE.write("kv", {"intel_seen": KV["intel_seen"]})
     finally:
         INTEL_STATE["running"] = False
         for a in ("geomsaek", "dijan"):
@@ -1474,7 +1476,7 @@ async def web_static(name: str) -> FileResponse:
 @app.get("/health")
 async def render_health() -> dict[str, Any]:
     """Render 헬스체크용 (비밀 정보 없음)."""
-    return {"ok": True, "status": "ok", "version": "4"}
+    return {"ok": True, "status": "ok", "version": "4.3.1"}
 
 
 @app.get("/api/health")
@@ -1482,7 +1484,7 @@ async def health() -> dict[str, Any]:
     key_ok = bool(GEMINI_API_KEY) if AI_PROVIDER == "gemini" else bool(ANTHROPIC_API_KEY)
     prov = "gemini" if AI_PROVIDER == "gemini" else "claude"
     return {
-        "ok": True, "service": "myocat_ai_squad_backend", "version": "4",
+        "ok": True, "service": "myocat_ai_squad_backend", "version": "4.3.1",
         "provider": AI_PROVIDER, "model": MODELS[prov]["heavy"],
         "models": {"light": MODELS[prov]["light"], "heavy": MODELS[prov]["heavy"]},
         "apiKeyLoaded": key_ok, "webSearch": ENABLE_WEB_SEARCH,
@@ -1845,10 +1847,19 @@ async def intel_info() -> dict[str, Any]:
 
 
 @app.post("/api/intel/run")
-async def intel_run_now() -> dict[str, Any]:
-    """지금 바로 정보 수집 (정해진 시각을 기다리지 않음)."""
+async def intel_run_now(request: Request) -> dict[str, Any]:
+    """지금 바로 정보 수집 (정해진 시각을 기다리지 않음).
+    {"forgetLast": N} 이면 '이미 전달함' 기록의 마지막 N개를 지워 다시 찾게 한다 (중간에 끊긴 수집 되살리기)."""
     if INTEL_STATE["running"]:
         raise HTTPException(status_code=409, detail="정보 수집이 이미 진행 중입니다.")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    n = int((body or {}).get("forgetLast") or 0)
+    if n > 0:
+        KV["intel_seen"] = [str(u) for u in (KV.get("intel_seen") or [])][:-min(n, 20)]
+        STORE.write("kv", {"intel_seen": KV["intel_seen"]})
     job_id = new_job_id()
     new_item(job_id, "owner", "geomsaek", "command", "묘캣님 지시 → 검색이", "이풋볼 심층 정보 지금 수집")
     start_job(lambda: run_intel(job_id, manual=True), job_id)
