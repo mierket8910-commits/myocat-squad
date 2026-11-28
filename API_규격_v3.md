@@ -118,6 +118,13 @@
 - 피드에 차례로 뜨는 항목: `편집 대기 (EDIT_PENDING): 컷 N개`(status) → `편집 중 (PC 워커)`(status) → `편집 미리보기 완료 — …`(kind `edit`, media = 미리보기 mp4 + Premiere xml + srt, confirm owner pending)
 - 워커 전용 (PIN 필요, 화면에서 쓸 일 없음): `GET /api/worker/jobs?status=EDIT_PENDING|all`, `POST /api/worker/jobs/{id}/claim`, `POST /api/worker/jobs/{id}/files`(multipart `file`), `POST /api/worker/jobs/{id}/complete {files, note}`, `POST /api/worker/jobs/{id}/fail {error}`, `POST /api/worker/sources {files:[이름]}`
 
+### v4.3 검색이 정기 정보 수집 → 멤버십 (2026-11-28 추가)
+- `GET /api/intel` → `{enabled, times:["08:00"], membershipTier, sources:[{name,url,note|why}], last:{time,found,notes}, running}` (화면에 '정보 수집' 카드/설정 보여 주기용)
+- `POST /api/intel/run` → 지금 바로 수집 (`409` 이미 진행 중). 채팅으로 검색이에게 "심층 정보 수집해"라고 해도 같은 흐름.
+- 피드 흐름: `검색이에게 정기 정보 수집 지시`(dispatch) → `새 심층 정보 N건 → 디잔이·총괄이`(research, 문서) → `멤버십 정보 이미지 시안`(design, media = PNG 1080x1350 여러 장) → 검수 결과(review) → `멤버십 정보 브리핑 N건 — 컨펌 요청`(report, confirm owner pending, media = PNG들+문서) → 승인 시 `멤버십 게시물 준비 완료 — 최종 확인`(upload, confirm pending, 글+PNG) → 승인 시 `멤버십 게시 승인 — 올리는 방법`(status). 반려+사유 → 디잔이/올림이가 고친 새 컨펌 항목.
+- 새 정보가 없으면 `정기 수집: 새 심층 정보 없음`(research) 한 줄만.
+- 이미지 미디어는 세로형(4:5)이니 화면에서 비율대로 보여 주면 좋음 (Antigravity 참고).
+
 ### v4.1 자동 편집 (2026-11-27 추가)
 - 편집이가 시간을 모르면 `EDIT_JSON` 에 `clips` 대신 `analyze:[파일]`, `goal`, `format`(`shorts`|`landscape`), `bgm`(`auto`|`none`|음악 이름) 을 쓴다. clips 에는 `zoom`(true/false) 이 추가됨.
 - 상태 추가: `ANALYZE_PENDING`(장면 분석 대기) → `ANALYZING` → (편집이가 캡처를 보고 컷 결정) → `EDIT_PENDING` … `CONFIRM_PENDING` → 승인 시 `RENDER_PENDING`(완성본 대기) → `RENDERING` → `DONE`(완성). 미리보기 승인은 이제 `APPROVED` 가 아니라 `RENDER_PENDING` 으로 간다.
