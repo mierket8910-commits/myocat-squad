@@ -37,6 +37,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
 from store import LocalStore, SupabaseStore, guess_mime, media_type
+from intel import due_slot, load_intel_config, render_membership_cards
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
@@ -393,14 +394,18 @@ def claude_client() -> anthropic.AsyncAnthropic:
 
 
 async def call_claude(system: str, user: str, web_search: bool, model: str, effort: str,
-                      images: list[tuple[bytes, str]] | None = None) -> str:
+                      images: list[tuple[bytes, str]] | None = None, web_fetch: bool = False,
+                      max_searches: int = 5) -> str:
     client = claude_client()
     is_haiku = "haiku" in model
     tools: list[dict[str, Any]] = []
     if web_search:
         # Haiku 는 기본 웹 검색 도구, Sonnet/Opus 는 결과를 걸러 주는 최신 도구
         tools.append({"type": "web_search_20250305" if is_haiku else "web_search_20260209",
-                      "name": "web_search", "max_uses": 5})
+                      "name": "web_search", "max_uses": max_searches})
+    if web_fetch:   # 정보원 페이지를 직접 열어 읽기
+        tools.append({"type": "web_fetch_20250910" if is_haiku else "web_fetch_20260209",
+                      "name": "web_fetch", "max_uses": max_searches})
 
     content: Any = user
     if images:   # 편집이가 장면 캡처를 직접 본다
@@ -409,7 +414,7 @@ async def call_claude(system: str, user: str, web_search: bool, model: str, effo
                    for data, mt in images] + [{"type": "text", "text": user}]
     messages: list[dict[str, Any]] = [{"role": "user", "content": content}]
     texts: list[str] = []
-    for _ in range(4):
+    for _ in range(8 if web_fetch else 4):
         kwargs: dict[str, Any] = dict(model=model, max_tokens=16000, system=system, messages=messages,
                                       output_config={"effort": effort})
         if tools:
@@ -954,6 +959,196 @@ async def run_publish_prep(job_id: str, command: str, outputs: dict[str, str]) -
     set_status("ollim", "idle")
 
 
+# ---------------------------------------------------------------------------
+# 검색이 정기 정보 수집 → 디잔이 멤버십 이미지 → 검수이 → 총괄이 → 묘캣님 컨펌 → 올림이 게시 준비
+# ---------------------------------------------------------------------------
+INTEL_STATE: dict[str, Any] = {"running": False}
+
+
+def intel_sources(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    """intel.toml 의 정보원 + 검색이가 찾아서 기억해 둔 정보원."""
+    extra = [s for s in (KV.get("intel_extra_sources") or []) if isinstance(s, dict) and s.get("url")]
+    urls = {s["url"] for s in cfg["sources"]}
+    return cfg["sources"] + [s for s in extra if s["url"] not in urls]
+
+
+async def intel_research(cfg: dict[str, Any], seen: list[str]) -> dict[str, Any]:
+    """검색이(정밀 모드): 정보원 확인 + 세계 신뢰 정보원 검색 + 교차 검증 → JSON."""
+    last = (KV.get("intel_last") or {}).get("time", "")
+    src_lines = "\n".join(f"- {s.get('name')}: {s['url']}\n  ({s.get('note') or s.get('why') or ''})" for s in intel_sources(cfg))
+    system = AGENTS["geomsaek"]["systemPrompt"] + common_rules() + (
+        "\n\n[정기 심층 정보 수집 임무]\n"
+        "너는 이풋볼(eFootball)의 게임 메커니즘·숨은 수치·패치 변화·메타를 깊게 파고들어 검증하는 사람들의 새 글을 "
+        "빠르게 찾아 모으는 정보 담당이다. 정확성이 최우선이다. 확인되지 않은 것은 확인되지 않았다고 표시한다.")
+    user = (
+        f"[반드시 확인할 정보원]\n{src_lines}\n\n"
+        f"[지난 수집 시각] {last or '처음 수집'} — 그 이후(처음이면 최근 14일) 새로 올라온 것 위주로.\n"
+        "1) 위 정보원을 web_fetch 로 직접 열어 새 글이 있는지 확인해라. 열리지 않는 곳(로그인 필요 등)은 web_search 로 공개 글을 찾아라.\n"
+        "2) 그 밖에 세계적으로 신빙성 있는 이풋볼 분석가·커뮤니티(레딧 r/eFootball, 해외 분석 사이트, 중국·일본·태국·스페인어권 "
+        "분석가, 공식 공지 등)의 새 심층 정보도 찾아라.\n"
+        "3) 주장마다 근거를 확인해라 (실험 데이터, 공식 공지, 여러 출처 일치). 신뢰도를 verified(공식/실험으로 확인), "
+        "likely(신뢰할 분석가 + 근거 있음), unverified(근거 부족), rumor(출처 불명) 중 하나로.\n"
+        "4) 단순 뉴스·가챠 소식보다 '게임을 더 잘하게 해 주는 깊은 정보'를 우선. 이미 알려 준 주소는 빼라:\n"
+        + ("\n".join(f"   - {u}" for u in seen[-80:]) or "   (없음)") + "\n\n"
+        "마지막에 아래 JSON 하나만 출력해라 (설명 문장 없이).\n"
+        '{"items": [{"title": "한국어 제목", "summary": "한국어 3~4문장 요약 (수치·조건 포함)", "url": "원문 주소", '
+        '"author": "작성자", "source_name": "정보원 이름", "published": "YYYY-MM-DD", "category": "메커니즘/패치/메타/선수/전술/버그 중", '
+        '"confidence": "verified|likely|unverified|rumor", "evidence": "어떻게 검증했는지 한 줄"}], '
+        '"new_sources": [{"name": "새로 찾은 신뢰 정보원", "url": "주소", "why": "왜 믿을 만한지"}], '
+        '"notes": "확인 못 한 정보원과 이유"}'
+    )
+    if AI_PROVIDER == "gemini":
+        raw = await call_gemini(system, user, True, MODELS["gemini"]["heavy"])
+    else:
+        raw = await call_claude(system, user, True, MODELS["claude"]["heavy"], MODELS["effort"]["heavy"],
+                                web_fetch=True, max_searches=10)
+    data = parse_json_object(raw[raw.rfind('{"items"'):] if '{"items"' in raw else raw)
+    data.setdefault("items", [])
+    return data
+
+
+async def design_membership(job_id: str, items: list[dict[str, Any]], feedback: str = "") -> dict[str, Any]:
+    """디잔이: 정보들을 한눈에 보는 멤버십 이미지 내용(JSON)으로 정리 → 서버가 PNG 로 그림."""
+    set_status("dijan", "working", "멤버십 정보 이미지 만들기")
+    raw = await ask(
+        "dijan", AGENTS["dijan"]["systemPrompt"],
+        "검색이가 모은 이풋볼 심층 정보다. 유튜브 '이풋볼 묘캣' 멤버십 회원용 정보 이미지에 들어갈 내용을 정리해라.\n"
+        + json.dumps(items, ensure_ascii=False)[:12000] + "\n\n"
+        + (f"[반려·검수 사유 — 반드시 고쳐라]\n{feedback}\n\n" if feedback else "")
+        + "규칙: 과장 금지, 수치·조건은 원문 그대로, 신뢰도(confidence)는 검색이 값을 그대로. 카드 하나 = 정보 하나. "
+        "headline 은 28자 이내 한 문장, points 는 2~3개(각 40자 이내, '그래서 게임에서 어떻게 하면 되는지' 포함), "
+        "source 는 '작성자 · 사이트 (날짜)'. title 은 오늘 브리핑 전체를 한 줄로 끌리게(24자 이내), subtitle 은 한 줄.\n"
+        '아래 JSON 하나만 출력: {"title": "", "subtitle": "", "cards": [{"tag": "메커니즘", "headline": "", '
+        '"points": ["", ""], "source": "", "confidence": "verified"}], "caption": "게시물 본문에 붙일 2~3줄 소개"}',
+    )
+    content = parse_json_object(raw)
+    if not content.get("cards"):   # 디잔이가 형식을 못 지키면 검색이 내용으로 기본 카드
+        content = {"title": "이번 이풋볼 심층 정보", "subtitle": f"{len(items)}건 정리",
+                   "cards": [{"tag": i.get("category") or "정보", "headline": i.get("title", "")[:40],
+                              "points": [i.get("summary", "")[:80]], "confidence": i.get("confidence"),
+                              "source": f"{i.get('author') or ''} · {i.get('source_name') or ''} ({i.get('published') or ''})"}
+                             for i in items]}
+    cfg = load_intel_config()
+    date_text = datetime.now(KST).strftime("%Y.%m.%d (") + "월화수목금토일"[datetime.now(KST).weekday()] + ")"
+    pngs = render_membership_cards(content, date_text, cfg["membership_tier"])
+    media = []
+    for n, data in enumerate(pngs, 1):
+        rel = f"outputs/{stamp()}_멤버십정보_{job_id[-6:]}_{n}.png"
+        await STORE.put_file(rel, data, "image/png")
+        media.append({"type": "image", "url": media_url(rel), "name": Path(rel).name})
+    set_status("dijan", "idle")
+    return {"content": content, "media": media}
+
+
+async def run_intel(job_id: str, manual: bool = False) -> None:
+    if INTEL_STATE["running"]:
+        if manual:
+            new_item(job_id, "geomsaek", "owner", "status", "정보 수집이 이미 진행 중입니다")
+        return
+    INTEL_STATE["running"] = True
+    try:
+        cfg = load_intel_config()
+        set_status("geomsaek", "working", "이풋볼 심층 정보 정기 수집")
+        new_item(job_id, "chonggwal", "geomsaek", "dispatch", "검색이에게 정기 정보 수집 지시",
+                 f"정보원 {len(intel_sources(cfg))}곳 + 세계 신뢰 정보원에서 새 심층 정보를 찾아 검증해 주세요.")
+        seen = [str(u) for u in (KV.get("intel_seen") or [])]
+        data = await intel_research(cfg, seen)
+        fresh, urls = [], set(seen)
+        for it in data.get("items") or []:
+            u = str(it.get("url") or "").strip()
+            if isinstance(it, dict) and it.get("title") and u and u not in urls:
+                fresh.append(it)
+                urls.add(u)
+        fresh = fresh[:cfg["max_items"]]
+        # 기억: 이미 본 주소, 새로 찾은 신뢰 정보원, 마지막 수집 시각
+        KV["intel_seen"] = (seen + [str(i["url"]) for i in fresh])[-500:]
+        extra = KV.get("intel_extra_sources") or []
+        known = {s.get("url") for s in extra} | {s["url"] for s in cfg["sources"]}
+        for s in data.get("new_sources") or []:
+            if isinstance(s, dict) and s.get("url") and s["url"] not in known:
+                extra.append({"name": str(s.get("name") or "")[:80], "url": str(s["url"])[:300],
+                              "why": str(s.get("why") or "")[:200], "added": now_iso()})
+                known.add(s["url"])
+        KV["intel_extra_sources"] = extra[-30:]
+        KV["intel_last"] = {"time": now_iso(), "found": len(fresh), "notes": str(data.get("notes") or "")[:500]}
+        STORE.write("kv", {k: KV[k] for k in ("intel_seen", "intel_extra_sources", "intel_last")})
+        set_status("geomsaek", "idle")
+        if not fresh:
+            new_item(job_id, "geomsaek", "owner", "research", "정기 수집: 새 심층 정보 없음",
+                     "확인한 정보원에 새 글이 없거나 이미 전달한 내용뿐입니다.\n" + str(data.get("notes") or ""))
+            return
+        lines = [f"{n}. [{i.get('confidence', '?')}] {i.get('title')}\n   {i.get('summary', '')}\n   출처: "
+                 f"{i.get('author') or ''} · {i.get('source_name') or ''} {i.get('published') or ''}\n   {i.get('url')}\n"
+                 f"   검증: {i.get('evidence') or '-'}" for n, i in enumerate(fresh, 1)]
+        body = "\n\n".join(lines) + (f"\n\n[확인 못 한 곳] {data['notes']}" if data.get("notes") else "")
+        doc = await save_doc(job_id, "geomsaek", "이풋볼 심층 정보 수집", body)
+        new_item(job_id, "geomsaek", "dijan", "research", f"새 심층 정보 {len(fresh)}건 → 디잔이·총괄이", body, [doc])
+
+        design = await design_membership(job_id, fresh)
+        new_item(job_id, "dijan", "geomsu", "design", "멤버십 정보 이미지 시안", str(design["content"].get("caption") or ""),
+                 design["media"])
+        outputs = {"geomsaek": body, "dijan": json.dumps(design["content"], ensure_ascii=False)}
+        verdict = await review(job_id, "멤버십용 이풋볼 심층 정보 이미지 (원문과 다른 내용·과장·신뢰도 표시 오류가 없는지)", outputs)
+        if verdict["verdict"] == "redo" and str(verdict.get("redo_agent") or "") in ("dijan", "geomsaek"):
+            design = await design_membership(job_id, fresh, str(verdict.get("reason") or ""))
+            new_item(job_id, "dijan", "geomsu", "design", "멤버십 정보 이미지 (수정본)",
+                     str(design["content"].get("caption") or ""), design["media"])
+            outputs["dijan"] = json.dumps(design["content"], ensure_ascii=False)
+            verdict = await review(job_id, "멤버십용 이풋볼 심층 정보 이미지 (수정본)", outputs)
+        tier = cfg["membership_tier"] or "등급 미정"
+        new_item(job_id, "chonggwal", "owner", "report", f"멤버십 정보 브리핑 {len(fresh)}건 — 컨펌 요청",
+                 f"검색이가 새 심층 정보 {len(fresh)}건을 모았고, 디잔이가 멤버십용 이미지 {len(design['media'])}장을 만들었습니다.\n"
+                 f"검수이 판단: {verdict.get('verdict')} — {verdict.get('reason', '')}\n멤버십 등급: {tier}\n\n"
+                 "승인하시면 올림이가 멤버십 게시물(글 + 이미지)을 준비합니다. 고칠 점은 반려 사유로 적어 주세요.",
+                 design["media"] + [doc], {"level": "owner", "state": "pending", "reason": "멤버십 게시물은 묘캣님 확인 필요"},
+                 extra={"membership": {"items": fresh, "content": design["content"], "media": design["media"]},
+                        "kinds": ["design"], "command": "멤버십 정보 브리핑"})
+    finally:
+        INTEL_STATE["running"] = False
+        for a in ("geomsaek", "dijan"):
+            set_status(a, "idle")
+
+
+async def run_membership_post(job_id: str, ms: dict[str, Any], feedback: str = "") -> None:
+    """올림이: 유튜브 멤버십 게시물(커뮤니티 - 멤버십 전용) 글을 준비."""
+    set_status("ollim", "working", "멤버십 게시물 준비")
+    cfg = load_intel_config()
+    tier = cfg["membership_tier"] or "등급 미정 (올릴 때 선택)"
+    text = await ask(
+        "ollim", AGENTS["ollim"]["systemPrompt"],
+        "유튜브 '이풋볼 묘캣' 채널의 멤버십 전용 커뮤니티 게시물 글을 써라. 이미지는 디잔이가 만든 정보 카드다.\n"
+        f"[카드 내용]\n{json.dumps(ms.get('content') or {}, ensure_ascii=False)[:6000]}\n\n"
+        + (f"[묘캣님 반려 사유 — 반드시 반영]\n{feedback}\n\n" if feedback else "")
+        + "구성: 첫 줄 후킹 한 줄, 정보별 한 줄 요약(신뢰도 표시), 출처 표기, 마지막에 멤버십 감사 인사 한 줄. "
+        "10줄 이내, 해시태그 없음, 과장 없이.",
+    )
+    set_status("ollim", "idle")
+    new_item(job_id, "ollim", "owner", "upload", "멤버십 게시물 준비 완료 — 최종 확인",
+             f"[멤버십 등급] {tier}\n\n{text}", ms.get("media") or [],
+             {"level": "owner", "state": "pending", "reason": "멤버십 게시는 묘캣님 최종 확인 필요"},
+             extra={"membershipPost": True, "membership": ms, "kinds": ["upload"], "command": "멤버십 정보 브리핑",
+                    "postText": text})
+
+
+async def intel_scheduler() -> None:
+    """1분마다 intel.toml 의 수집 시각이 됐는지 확인 (서버가 잠들어 있었으면 깨어난 뒤 따라잡음)."""
+    await asyncio.sleep(20)
+    while True:
+        try:
+            cfg = load_intel_config()
+            done = set(KV.get("intel_slots_done") or [])
+            slot = due_slot(cfg["times"], datetime.now(KST).replace(tzinfo=None), done) if cfg["enabled"] else None
+            if slot and not INTEL_STATE["running"] and (ANTHROPIC_API_KEY or GEMINI_API_KEY):
+                KV["intel_slots_done"] = sorted(done | {slot})[-60:]
+                STORE.write("kv", {"intel_slots_done": KV["intel_slots_done"]})
+                job_id = new_job_id()
+                print(f"[정기 수집] {slot} 시작 ({job_id})")
+                start_job(lambda: run_intel(job_id), job_id)
+        except Exception as e:
+            print(f"[정기 수집] 확인 실패: {e}")
+        await asyncio.sleep(60)
+
+
 async def run_single(job_id: str, agent_id: str, command: str) -> None:
     if agent_id == "pyeonjip" and EDIT_ENGINE == "premiere":
         # 편집은 PC의 Claude Code 가 Premiere 로 직접 한다 → 서버에서는 AI 를 부르지 않고 바로 맡긴다
@@ -1040,7 +1235,9 @@ def submit_command(command: str, target: str) -> str:
         target = "chonggwal"
     STORE.write("command", {"time": now_iso(), "jobId": job_id, "target": target, "command": command})
     new_item(job_id, "owner", target, "command", f"묘캣님 지시 → {agent_name(target)}", command)
-    if target == "chonggwal":
+    if target == "geomsaek" and re.search(r"(정기|심층).{0,6}(수집|정보)|멤버십.{0,6}(정보|브리핑)|정보\s*수집", command):
+        start_job(lambda: run_intel(job_id, manual=True), job_id)   # "검색이, 심층 정보 수집해" → 정기 수집 흐름
+    elif target == "chonggwal":
         start_job(lambda: run_squad(job_id, command), job_id)
     else:
         start_job(lambda: run_single(job_id, target, command), job_id)
@@ -1088,6 +1285,35 @@ def apply_decision(item: dict[str, Any], decision: str, feedback: str) -> None:
             submit_command(f"{meta.get('command', '')}\n\n[묘캣님 반려 사유 — 반드시 반영]\n{feedback}", "pyeonjip")
         return
 
+    if meta.get("membershipPost"):   # 올림이 멤버십 게시물 최종 확인
+        if decision == "approved":
+            tier = load_intel_config()["membership_tier"] or "등급을 골라"
+            new_item(job_id, "ollim", "owner", "status", "멤버십 게시 승인 — 올리는 방법",
+                     "유튜브는 멤버십 커뮤니티 게시물을 프로그램으로 올리는 공식 기능을 열어 두지 않아서, 마지막 올리기는 직접 해 주세요 (1분):\n"
+                     "1. 유튜브 앱 또는 studio.youtube.com → 만들기(+) → 게시물\n"
+                     f"2. 공개 대상: '멤버 전용' → {tier}\n"
+                     "3. 이 피드의 이미지들을 저장해 첨부하고, 위 게시물 글을 그대로 붙여 넣기 → 게시\n\n"
+                     + str(meta.get("postText") or ""), meta.get("membership", {}).get("media") or [])
+        elif feedback and meta.get("membership"):
+            new_item(job_id, "chonggwal", "ollim", "dispatch", "올림이에게 게시글 수정 지시", feedback)
+            start_job(lambda: run_membership_post(job_id, meta["membership"], feedback), job_id + "_mp2")
+        return
+    if meta.get("membership"):   # 멤버십 정보 이미지 최종 보고에 대한 결정
+        if decision == "approved":
+            start_job(lambda: run_membership_post(job_id, meta["membership"]), job_id + "_mp")
+        elif feedback:
+            async def redo() -> None:
+                ms = meta["membership"]
+                d = await design_membership(job_id, ms.get("items") or [], feedback)
+                new_item(job_id, "dijan", "owner", "report", "멤버십 정보 이미지 수정본 — 컨펌 요청",
+                         f"반려 사유를 반영했습니다: {feedback}", d["media"],
+                         {"level": "owner", "state": "pending", "reason": "멤버십 게시물은 묘캣님 확인 필요"},
+                         extra={"membership": {"items": ms.get("items") or [], "content": d["content"], "media": d["media"]},
+                                "kinds": ["design"], "command": "멤버십 정보 브리핑"})
+            new_item(job_id, "chonggwal", "dijan", "dispatch", "디잔이에게 이미지 수정 지시", feedback)
+            start_job(redo, job_id + "_ms2")
+        return
+
     if decision == "approved":
         if meta.get("upgrade"):
             for aid, prompt in meta["upgrade"].items():
@@ -1122,7 +1348,9 @@ def apply_decision(item: dict[str, Any], decision: str, feedback: str) -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await STORE.start()
+    scheduler = asyncio.create_task(intel_scheduler())   # 검색이 정기 정보 수집
     yield
+    scheduler.cancel()
     await STORE.flush()
 
 
@@ -1604,6 +1832,25 @@ async def worker_claim(edit_id: str, request: Request) -> dict[str, Any]:
     set_status("pyeonjip", "working", what[0])
     new_item(j["jobId"], "pyeonjip", "owner", "status", *what)
     return {"ok": True, "job": public_edit_job(j)}
+
+
+@app.get("/api/intel")
+async def intel_info() -> dict[str, Any]:
+    """정기 정보 수집 설정·상태 (화면에서 보여 주기용)."""
+    cfg = load_intel_config()
+    return {"ok": True, "enabled": cfg["enabled"], "times": cfg["times"], "membershipTier": cfg["membership_tier"],
+            "sources": intel_sources(cfg), "last": KV.get("intel_last") or {}, "running": INTEL_STATE["running"]}
+
+
+@app.post("/api/intel/run")
+async def intel_run_now() -> dict[str, Any]:
+    """지금 바로 정보 수집 (정해진 시각을 기다리지 않음)."""
+    if INTEL_STATE["running"]:
+        raise HTTPException(status_code=409, detail="정보 수집이 이미 진행 중입니다.")
+    job_id = new_job_id()
+    new_item(job_id, "owner", "geomsaek", "command", "묘캣님 지시 → 검색이", "이풋볼 심층 정보 지금 수집")
+    start_job(lambda: run_intel(job_id, manual=True), job_id)
+    return {"ok": True, "jobId": job_id}
 
 
 @app.post("/api/worker/jobs/{edit_id}/retry")

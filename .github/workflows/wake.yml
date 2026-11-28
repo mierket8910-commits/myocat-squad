@@ -1,0 +1,22 @@
+# Render 무료 서버는 15분 동안 아무도 안 쓰면 잠든다.
+# 매시간 2분에 서버를 한 번 깨워서, 검색이 정기 정보 수집(backend/intel.toml 의 times)이 제때 돌게 한다.
+# 비밀 값 없이 공개 주소 /health 만 부른다. (GitHub 비공개 저장소 무료 사용량: 월 2,000분 중 약 720분 사용)
+name: wake-server
+
+on:
+  schedule:
+    - cron: "2 * * * *"   # 매시간 02분 (UTC 기준이지만 매시간이라 한국 시간과 무관)
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 서버 깨우기
+        run: |
+          for i in 1 2 3; do
+            curl -fsS --max-time 90 https://myocat-squad.onrender.com/health && exit 0
+            sleep 20
+          done
+          echo "서버가 응답하지 않았습니다"
