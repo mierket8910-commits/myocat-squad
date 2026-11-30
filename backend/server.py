@@ -388,7 +388,9 @@ def model_for(agent_id: str) -> str:
 GLOSSARY_FILE = BASE_DIR / "knowledge" / "efootball_glossary.md"
 # 묘캣님 요청(2026-12-01): 모든 비서는 이풋볼 박사 수준 — 용어집 + 전문 지식 + 정보원 지도를 항상 알고 있는다
 KNOWLEDGE_FILES = [GLOSSARY_FILE, BASE_DIR / "knowledge" / "efootball_expert.md",
-                   BASE_DIR / "knowledge" / "efootball_sources.md"]
+                   BASE_DIR / "knowledge" / "efootball_sources.md",
+                   BASE_DIR / "knowledge" / "efootball_world.md"]   # 2026-12-01 e스포츠·해외 프로·크리에이터
+# knowledge/research/ 는 조사 원자료 보관용 — AI 호출에는 넣지 않는다 (검토 후 위 파일들로 합침)
 
 
 def glossary_block() -> str:
