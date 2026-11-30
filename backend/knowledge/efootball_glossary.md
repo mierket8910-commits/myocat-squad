@@ -101,44 +101,63 @@ COM 플레이 스타일 (AI Playing Styles): 페인팅 스타 = Trickster, 날�
 | 쇼트 펀트 킥 | GK Low Punt | | 롱 펀트 킥 | GK High Punt |
 | GK 멀리 던지기 | GK Long Throw | | PK 스토퍼 | GK Penalty Saver |
 
-## 4. 특수 기술 — 2025~2026 추가 기술 (영어 확정, 한국어는 대부분 "유력")
-영어 이름·순서: efhub/Amadeusz '[17 October 2026] Skill Mechanics Cracked' (wyzzzzzzz 연구). 한국어: 같은 글의 루리웹 번역(같은 순서). 투쟁심·슈퍼 조커는 기존 공식 명칭과 일치해 순서 대응이 맞는 것으로 보이나, 나머지는 **게임 화면으로 확인 전까지 "유력"** 으로만 쓴다.
+## 4. 특수 기술 — 2025~2026 추가 기술
+영어: efhub/Amadeusz '[17 October 2026] Skill Mechanics Cracked'. 한국어: 2026-12-01 검색이 용어 학습(코나미 한국어 공지·루리웹 카드 정리·나무위키 대조)으로 확인.
 
-| 영어 | 한국어 (유력) | efhub 자동번역 (쓰지 말 것) |
+| 영어 | 한국어 (게임 안) | 상태 | efhub 자동번역 (쓰지 말 것) |
+|---|---|---|---|
+| Shadow Hunt | 그림자 사냥 | 확정 | 섀도우 헌트 |
+| Attack Trigger | 어택 트리거 | 확정 (코나미 한국어 공지) | 공격 트리거 |
+| Attacking Surge | 파상 공격 | 유력 | 공격 돌진 / 공격 급증 |
+| Fighting Spirit | 투쟁심 | 확정 (단, 루리웹 목록의 '의지력'과 관계 확인 필요) | 투지 |
+| Fortress | 요새 | 확정 | |
+| Super-sub | 슈퍼 조커 | 확정 | 슈퍼 서브 |
+| Momentum Dribbling | 다이나믹 드라이브 | 확정 | 모멘텀 드리블 |
+| Aerial Fort | 공중 요새 | 확정 | 공중 방어 |
+| GK Directing Defence | GK 수비 지시 | 유력 | 골키퍼 수비 지휘 |
+| GK Spirit Roar | 골키퍼 기백의 함성 | 유력 | GK 스피릿 로어 |
+| Low Screamer | 저공비행 | 확정 | 로우 스크리머 / 강력한 슛 |
+| Acceleration Burst | 액셀 버스트 | 확정 | 가속 버스트 |
+| Long-reach Tackle | 롱 리치 태클 | 확정 | 장거리 태클 |
+| Visionary Pass | 마스터마인드 패스 | 확정 (띄어쓰기 '마스터 마인드'도 보임) | 비전 패스 |
+| Bullet Header | 로켓 헤딩슛 | 확정 | 불릿 헤딩 |
+| Phenomenal Pass | 올 인 패스 | 확정 (쇼타임 전용) | 경이로운 패스 / 환상적인 패스 |
+| Phenomenal Finishing | 올 인 피니싱 | 확정 | 경이로운 마무리 |
+| Game-changing Pass | 게임 체인징 패스 | 유력 | 게임 체인저 패스 |
+| Edged Crossing | 면도날 크로스 | 확정 ('엣지 크로스'는 한국어 게임 표기 아님) | 엣지 크로싱 |
+| Blitz Curler | 급강하 슛 | 확정 | 블리츠 컬링 |
+| Magnetic Feet | 자석 발 | 확정 | 마그네틱 피트 |
+
+## 4-1. 2027 시즌(v6.0.0) 공격·수비 플레이 스타일
+v6.0.0(2026-08-12)부터 선수 플레이 스타일이 **공격 플레이 스타일 / 수비 플레이 스타일** 로 나뉘었다 (선수는 둘 중 하나 또는 둘 다). 공식 공지: '일부 언어에서 기술명과 플레이 스타일명을 변경'.
+
+| 영어 | 한국어 | 상태 |
 |---|---|---|
-| Shadow Hunt | 그림자 사냥 | 섀도우 헌트 |
-| Attack Trigger | 어택 트리거 | 공격 트리거 |
-| Attacking Surge | 파상 공격 | 공격 돌진 / 공격 급증 |
-| Fighting Spirit | 투쟁심 (확정) | 투지 |
-| Fortress | 요새 | |
-| Super-sub | 슈퍼 조커 (확정) | 슈퍼 서브 |
-| Momentum Dribbling | 다이나믹 드라이브 | 모멘텀 드리블 |
-| Aerial Fort | 공중 요새 | 공중 방어 |
-| GK Directing Defence | GK 수비 지시 | 골키퍼 수비 지휘 |
-| GK Spirit Roar | 골키퍼 기백의 함성 | GK 스피릿 로어 |
-| Low Screamer | 저공비행 | 로우 스크리머 / 강력한 슛 |
-| Acceleration Burst | 액셀 버스트 (루리웹 목차엔 '엑셀러레이션 버스트') | 가속 버스트 |
-| Long-reach Tackle | 롱 리치 태클 | 장거리 태클 |
-| Visionary Pass | 마스터마인드 패스 | 비전 패스 |
-| Bullet Header | 로켓 헤딩슛 | 불릿 헤딩 |
-| Phenomenal Pass | 올 인 패스 | 경이로운 패스 / 환상적인 패스 |
-| Phenomenal Finishing | 올 인 피니싱 | 경이로운 마무리 |
-| Game-changing Pass | 게임 체인징 패스 | 게임 체인저 패스 |
-| Edged Crossing | 면도날 크로스 또는 엣지 크로스 (같은 글 안에서도 엇갈림 — 확인 필요) | 엣지 크로싱 |
-| Blitz Curler | 급강하 슛 (확인 필요) | 블리츠 컬링 |
-| Magnetic Feet | 자석 발 | 마그네틱 피트 |
+| Front Line Pressure | 최전방 압박 | 확정 (코나미 공지) |
+| Front Line Poacher | 최전방 라인 브레이커 | 확정 |
+| Attack Outlet | 공격 거점 | 확정 |
+| All-action Defender | 전천후 수비수 | 확정 |
+| Pass Disruptor | 패스 방해자 | 확정 |
+| Press Back | 후방 압박 | 확정 |
+| Covering Role | 커버 역할 | 확정 |
+| High Line Master | 하이 라인 마스터 | 유력 |
+| Tough Marker | 거친 대인 수비 | 유력 |
+| Deep Defender | 후방 수비수 | 유력 |
+| Sweeper GK | 스위퍼 GK | 유력 |
 
 ## 5. 팀·감독·카드·모드
 | 한국어 | 영어 | 확인 |
 |---|---|---|
-| 팀 플레이 스타일 | Team Playstyle | 확정 |
-| 포제션 게임 | Possession Game | 한국어 표기 확인 필요 |
-| 퀵 카운터 | Quick Counter | 한국어 표기 확인 필요 |
-| 롱볼 카운터 | Long Ball Counter | 한국어 표기 확인 필요 |
-| 아웃 와이드 | Out Wide | 한국어 표기 확인 필요 |
-| 롱볼 | Long Ball | 한국어 표기 확인 필요 |
+| 팀 스타일 (공식 표기, '팀 플레이 스타일' 아님) | Team Playstyle | 확정 (코나미 공지) |
+| 점유율 축구 | Possession Game | 확정 ('포제션 게임' 아님) |
+| 역습(짧은 패스) — 줄임말 역짧 | Quick Counter | 확정 ('퀵 카운터' 아님) |
+| 역습(긴 패스) — 줄임말 역긴 | Long Ball Counter | 확정 ('롱볼 카운터' 아님) |
+| 측면 돌파 — 줄임말 측돌 | Out Wide | 확정 ('아웃 와이드' 아님) |
+| 롱 볼 | Long Ball | 확정 (띄어쓰기 '롱볼'도 보임) |
+| 오버로드 | Overload (2027 추가 팀 스타일) | 확정 (코나미 공지) |
+| 유동 포메이션 | Fluid Formation (게임 플랜 옵션) | 확정 |
+| 다이내믹 발리 | Dynamic Volley (2027 새 조작) | 확정 |
 | 감독 / 감독 보너스 | Manager / Manager Proficiency | 확정(감독 보너스) |
-| 오버로드 | Overload (2027 추가 팀 플레이 스타일) | 확인 필요 |
 | 부스터 | Booster | 확정 |
 | 선수 육성 / 레벨 트레이닝 | Player Progression / Level Training | 유력 |
 | 일시적 특수 기술 | (한정 기간 추가 스킬) | 확정 |
@@ -152,7 +171,8 @@ COM 플레이 스타일 (AI Playing Styles): 페인팅 스타 = Trickster, 날�
 | 드림팀 | Dream Team | 확정 |
 | 이벤트 | Event | 확정 |
 | eFootball 코인 / GP | eFootball Coins / GP | 확정 |
-| 커스텀 토너먼트 | Custom Tournament | 유력 |
+| 커스텀 대회 ('커스텀 토너먼트' 아님) | Custom Tournament | 확정 (코나미 공지) |
+| 부스터 종류: 카운터, 볼 운반, 셧다운, 레지스타, 공격 크리에이터 | (부스터 이름) | 유력 — 영어 대응 확인 필요 |
 
 ## 6. 조작·플레이 용어와 커뮤니티 줄임말 (묘캣 채널에서 확인된 표기)
 | 한국어 | 뜻 / 외국어 | 비고 |
