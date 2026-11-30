@@ -20,6 +20,8 @@ PC 편집이 워커(`worker/editor_worker.py`)가 이 폴더에서 너를 **무�
 - `efootball-handoff-setup.md` — 설치된 도구, premiere-pro MCP 재등록 방법
 뽑기 추천 영상 기준 — 폴더 `C:\Users\mierk\.claude\projects\D------0-------\memory\`
 - `recommend-edit-style.md`, `recommend-voice-edit.md`, `membership-outro-update.md`, `recommend-export-upload.md` (업로드는 하지 마라 — 내보내기까지만)
+**이풋볼 용어 원칙 (묘캣님 원칙, 반드시)** — `E:\이풋볼 AI 비서 프로젝트\backend\knowledge\efootball_glossary.md`
+- 자막·제목·요약의 이풋볼 용어는 게임 안 한국어 공식 명칭으로 (예: The Destroyer = 강한 압박, Acceleration = 순발력, Box-to-Box = 산소탱크). 외국어 음역·기계 번역 금지, 모르면 영어 원문 + (확인 필요).
 검수 형식 — `C:\Users\mierk\.claude\projects\C--Users-mierk-AppData-Local-Claude-Data-claude-pzs8sxrjxfjjc-scratch-workspaces-8d7d7551-267d-444a-94d1-d8b1a01a72b5-9b9046de-e884-49ff-900d-a7d83518ede3-scratch-2026-11-11-aa3e77\memory\efootball-membership-review-format.md`
 
 ## 2. 도구
