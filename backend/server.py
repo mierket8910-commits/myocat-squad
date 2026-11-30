@@ -1,4 +1,4 @@
-"""
+﻿"""
 묘캣 AI 스쿼드 백엔드 v4 (FastAPI) — PC 로컬 실행 + Render 클라우드 배포 겸용
 
 화면과의 약속은 프로젝트 폴더의 API_규격_v3.md 에 있습니다.
@@ -386,13 +386,25 @@ def model_for(agent_id: str) -> str:
 #   backend/knowledge/efootball_glossary.md (사람이 다듬는 기본표) + 검색이가 새로 확인해 기억한 용어(KV)
 # ---------------------------------------------------------------------------
 GLOSSARY_FILE = BASE_DIR / "knowledge" / "efootball_glossary.md"
+# 묘캣님 요청(2026-12-01): 모든 비서는 이풋볼 박사 수준 — 용어집 + 전문 지식 + 정보원 지도를 항상 알고 있는다
+KNOWLEDGE_FILES = [GLOSSARY_FILE, BASE_DIR / "knowledge" / "efootball_expert.md",
+                   BASE_DIR / "knowledge" / "efootball_sources.md"]
 
 
 def glossary_block() -> str:
-    try:
-        base = GLOSSARY_FILE.read_text(encoding="utf-8")
-    except OSError:
-        base = "# 이풋볼 용어 원칙\n게임 안 한국어 공식 명칭을 쓰고, 모르면 영어 원문 + (한국어 명칭 확인 필요)."
+    parts = []
+    for f in KNOWLEDGE_FILES:
+        try:
+            parts.append(f.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+    base = "\n\n---\n\n".join(parts) or \
+        "# 이풋볼 용어 원칙\n게임 안 한국어 공식 명칭을 쓰고, 모르면 영어 원문 + (한국어 명칭 확인 필요)."
+    facts = [f for f in (KV.get("knowledge_learned") or []) if isinstance(f, dict) and f.get("fact")]
+    if facts:
+        base += ("\n\n## 9. 검색이가 최근 새로 확인한 사실 (자동 갱신, 날짜가 최신일수록 우선)\n"
+                 + "\n".join(f"- [{str(f.get('date') or f.get('time', ''))[:10]}][{f.get('confidence', '?')}] {f['fact']}"
+                             f" — {f.get('source', '')}" for f in facts[-60:]))
     learned = [t for t in (KV.get("glossary_learned") or []) if isinstance(t, dict) and t.get("en") and t.get("ko")]
     if learned:
         rows = "\n".join(f"| {t['en']} | {t['ko']} | {t.get('category', '')} | "
@@ -1046,6 +1058,8 @@ async def intel_research(cfg: dict[str, Any], seen: list[str]) -> dict[str, Any]
         '"new_sources": [{"name": "새로 찾은 신뢰 정보원", "url": "주소", "why": "왜 믿을 만한지"}], '
         '"new_terms": [{"en": "글에서 본 새 용어(영어 공식 명칭)", "ko": "게임 안 한국어 명칭(확인된 경우만)", '
         '"category": "", "status": "confirmed|likely", "evidence": ""}], '
+        '"new_facts": [{"fact": "비서들이 앞으로 알아야 할 새 사실 한 줄(메타 변화·패치 수치·메커니즘·새 정보원 등, 한국어 공식 명칭으로)", '
+        '"confidence": "verified|likely|rumor", "source": "출처", "date": "YYYY-MM-DD"}], '
         '"notes": "확인 못 한 정보원과 이유"}\n'
         "요약(summary)과 제목에서도 용어집의 한국어 공식 명칭을 써라 (예: Destroyer → 강한 압박, Acceleration → 순발력)."
     )
@@ -1124,6 +1138,13 @@ async def run_intel(job_id: str, manual: bool = False) -> None:
                 known.add(s["url"])
         KV["intel_extra_sources"] = extra[-30:]
         merge_learned_terms([t for t in data.get("new_terms") or [] if isinstance(t, dict)], "정기 수집")
+        new_facts = [{"fact": str(f.get("fact"))[:300], "confidence": str(f.get("confidence") or "likely")[:12],
+                      "source": str(f.get("source") or "")[:120], "date": str(f.get("date") or now_iso()[:10])[:10]}
+                     for f in data.get("new_facts") or [] if isinstance(f, dict) and f.get("fact")]
+        if new_facts:   # 모든 비서의 전문 지식에 바로 추가 (최근 120개 유지)
+            KV["knowledge_learned"] = ([f for f in KV.get("knowledge_learned") or [] if isinstance(f, dict)]
+                                       + new_facts)[-120:]
+            STORE.write("kv", {"knowledge_learned": KV["knowledge_learned"]})
         KV["intel_last"] = {"time": now_iso(), "found": len(fresh), "notes": str(data.get("notes") or "")[:500]}
         STORE.write("kv", {k: KV[k] for k in ("intel_extra_sources", "intel_last")})
         set_status("geomsaek", "idle")
@@ -1582,7 +1603,7 @@ async def web_static(name: str) -> FileResponse:
 @app.get("/health")
 async def render_health() -> dict[str, Any]:
     """Render 헬스체크용 (비밀 정보 없음)."""
-    return {"ok": True, "status": "ok", "version": "4.4"}
+    return {"ok": True, "status": "ok", "version": "4.5"}
 
 
 @app.get("/api/health")
@@ -1590,7 +1611,7 @@ async def health() -> dict[str, Any]:
     key_ok = bool(GEMINI_API_KEY) if AI_PROVIDER == "gemini" else bool(ANTHROPIC_API_KEY)
     prov = "gemini" if AI_PROVIDER == "gemini" else "claude"
     return {
-        "ok": True, "service": "myocat_ai_squad_backend", "version": "4.4",
+        "ok": True, "service": "myocat_ai_squad_backend", "version": "4.5",
         "provider": AI_PROVIDER, "model": MODELS[prov]["heavy"],
         "models": {"light": MODELS[prov]["light"], "heavy": MODELS[prov]["heavy"]},
         "apiKeyLoaded": key_ok, "webSearch": ENABLE_WEB_SEARCH,
