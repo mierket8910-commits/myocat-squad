@@ -381,6 +381,51 @@ def model_for(agent_id: str) -> str:
     return MODELS["gemini" if AI_PROVIDER == "gemini" else "claude"][tier_of(agent_id)]
 
 
+# ---------------------------------------------------------------------------
+# 이풋볼 용어집 (묘캣님 원칙: 모든 비서는 한국어 공식 명칭 ↔ 외국어 명칭을 헷갈리지 않는다)
+#   backend/knowledge/efootball_glossary.md (사람이 다듬는 기본표) + 검색이가 새로 확인해 기억한 용어(KV)
+# ---------------------------------------------------------------------------
+GLOSSARY_FILE = BASE_DIR / "knowledge" / "efootball_glossary.md"
+
+
+def glossary_block() -> str:
+    try:
+        base = GLOSSARY_FILE.read_text(encoding="utf-8")
+    except OSError:
+        base = "# 이풋볼 용어 원칙\n게임 안 한국어 공식 명칭을 쓰고, 모르면 영어 원문 + (한국어 명칭 확인 필요)."
+    learned = [t for t in (KV.get("glossary_learned") or []) if isinstance(t, dict) and t.get("en") and t.get("ko")]
+    if learned:
+        rows = "\n".join(f"| {t['en']} | {t['ko']} | {t.get('category', '')} | "
+                         f"{'확정' if t.get('status') == 'confirmed' else '유력'} | {str(t.get('evidence', ''))[:80]} |"
+                         for t in learned[-150:])
+        base += ("\n\n## 8. 검색이가 새로 확인한 용어 (자동 갱신, 위 표와 다르면 이 표가 더 최신)\n"
+                 "| 영어 | 한국어 (게임 안) | 분류 | 상태 | 근거 |\n|---|---|---|---|---|\n" + rows)
+    return "[이풋볼 전문 지식 — 모든 답변에서 반드시 지킬 것]\n" + base
+
+
+def merge_learned_terms(terms: list[dict[str, Any]], source: str) -> int:
+    """새 용어를 기억한다 (같은 영어 이름이면 확정이 유력을 덮어씀). 새로 바뀐 개수를 돌려준다."""
+    cur = {str(t.get("en", "")).lower(): t for t in (KV.get("glossary_learned") or []) if isinstance(t, dict)}
+    changed = 0
+    for t in terms or []:
+        if not (isinstance(t, dict) and t.get("en") and t.get("ko")):
+            continue
+        key = str(t["en"]).strip().lower()
+        status = "confirmed" if str(t.get("status")) == "confirmed" else "likely"
+        old = cur.get(key)
+        if old and old.get("status") == "confirmed" and status != "confirmed":
+            continue
+        new = {"en": str(t["en"]).strip()[:80], "ko": str(t["ko"]).strip()[:80],
+               "category": str(t.get("category") or "")[:20], "status": status,
+               "evidence": str(t.get("evidence") or "")[:200], "source": source, "time": now_iso()}
+        if not old or old.get("ko") != new["ko"] or old.get("status") != new["status"]:
+            cur[key] = new
+            changed += 1
+    KV["glossary_learned"] = list(cur.values())[-300:]
+    STORE.write("kv", {"glossary_learned": KV["glossary_learned"]})
+    return changed
+
+
 _claude_client: anthropic.AsyncAnthropic | None = None
 
 
@@ -407,6 +452,9 @@ async def call_claude(system: str, user: str, web_search: bool, model: str, effo
         tools.append({"type": "web_fetch_20250910" if is_haiku else "web_fetch_20260209",
                       "name": "web_fetch", "max_uses": max_searches})
 
+    # 모든 비서 공통: 이풋볼 용어집을 맨 앞에 넣고 캐시 (같은 내용이라 두 번째부터는 저렴하게 읽힘)
+    system_blocks: Any = [{"type": "text", "text": glossary_block(), "cache_control": {"type": "ephemeral"}},
+                          {"type": "text", "text": system}]
     content: Any = user
     if images:   # 편집이가 장면 캡처를 직접 본다
         content = [{"type": "image", "source": {"type": "base64", "media_type": mt,
@@ -415,7 +463,7 @@ async def call_claude(system: str, user: str, web_search: bool, model: str, effo
     messages: list[dict[str, Any]] = [{"role": "user", "content": content}]
     texts: list[str] = []
     for _ in range(8 if web_fetch else 4):
-        kwargs: dict[str, Any] = dict(model=model, max_tokens=16000, system=system, messages=messages,
+        kwargs: dict[str, Any] = dict(model=model, max_tokens=16000, system=system_blocks, messages=messages,
                                       output_config={"effort": effort})
         if tools:
             kwargs["tools"] = tools
@@ -441,7 +489,7 @@ async def call_gemini(system: str, user: str, web_search: bool, model: str,
     parts: list[dict[str, Any]] = [{"inline_data": {"mime_type": mt, "data": base64.b64encode(data).decode("ascii")}}
                                    for data, mt in (images or [])]
     body: dict[str, Any] = {
-        "systemInstruction": {"parts": [{"text": system}]},
+        "systemInstruction": {"parts": [{"text": glossary_block() + "\n\n" + system}]},
         "contents": [{"role": "user", "parts": parts + [{"text": user}]}],
     }
     if web_search:
@@ -996,7 +1044,10 @@ async def intel_research(cfg: dict[str, Any], seen: list[str]) -> dict[str, Any]
         '"author": "작성자", "source_name": "정보원 이름", "published": "YYYY-MM-DD", "category": "메커니즘/패치/메타/선수/전술/버그 중", '
         '"confidence": "verified|likely|unverified|rumor", "evidence": "어떻게 검증했는지 한 줄"}], '
         '"new_sources": [{"name": "새로 찾은 신뢰 정보원", "url": "주소", "why": "왜 믿을 만한지"}], '
-        '"notes": "확인 못 한 정보원과 이유"}'
+        '"new_terms": [{"en": "글에서 본 새 용어(영어 공식 명칭)", "ko": "게임 안 한국어 명칭(확인된 경우만)", '
+        '"category": "", "status": "confirmed|likely", "evidence": ""}], '
+        '"notes": "확인 못 한 정보원과 이유"}\n'
+        "요약(summary)과 제목에서도 용어집의 한국어 공식 명칭을 써라 (예: Destroyer → 강한 압박, Acceleration → 순발력)."
     )
     if AI_PROVIDER == "gemini":
         raw = await call_gemini(system, user, True, MODELS["gemini"]["heavy"])
@@ -1072,6 +1123,7 @@ async def run_intel(job_id: str, manual: bool = False) -> None:
                               "why": str(s.get("why") or "")[:200], "added": now_iso()})
                 known.add(s["url"])
         KV["intel_extra_sources"] = extra[-30:]
+        merge_learned_terms([t for t in data.get("new_terms") or [] if isinstance(t, dict)], "정기 수집")
         KV["intel_last"] = {"time": now_iso(), "found": len(fresh), "notes": str(data.get("notes") or "")[:500]}
         STORE.write("kv", {k: KV[k] for k in ("intel_extra_sources", "intel_last")})
         set_status("geomsaek", "idle")
@@ -1134,6 +1186,50 @@ async def run_membership_post(job_id: str, ms: dict[str, Any], feedback: str = "
                     "postText": text})
 
 
+async def run_glossary_learn(job_id: str) -> None:
+    """검색이 용어 학습: '확인 필요/유력' 용어와 새 시즌 용어의 게임 안 한국어 공식 명칭을 웹에서 확인해 기억한다."""
+    if INTEL_STATE.get("glossary_running"):
+        return
+    INTEL_STATE["glossary_running"] = True
+    try:
+        set_status("geomsaek", "working", "이풋볼 용어 학습 (한국어 공식 명칭 확인)")
+        system = AGENTS["geomsaek"]["systemPrompt"] + common_rules() + (
+            "\n\n[용어 학습 임무] 이풋볼(eFootball)의 게임 안 한국어 공식 명칭을 영어(그리고 가능하면 일본어·중국어) 명칭과 "
+            "정확히 맞춘다. 기계 번역(efhub.com/ko 자동 번역 등)은 근거로 쓰지 않는다.")
+        user = (
+            "위 용어집에서 '확인 필요' 또는 '유력'으로 표시된 용어와, 2026~2027 시즌에 새로 생긴 특수 기술·플레이 스타일·"
+            "팀 플레이 스타일·카드 종류 중 표에 없는 것의 **게임 안 한국어 명칭**을 찾아라.\n"
+            "근거로 인정: 코나미 한국어 공식 공지(konami.com/efootball/ko), 게임 화면 캡처가 있는 한국어 글(루리웹·네이버 카페 공개 글·"
+            "인벤·나무위키의 게임 화면 인용), 공식 한국어 SNS. 근거가 2곳 이상이거나 공식이면 confirmed, 1곳이면 likely.\n"
+            "마지막에 아래 JSON 하나만 출력 (설명 문장 없이):\n"
+            '{"terms": [{"en": "영어 공식 명칭", "ko": "게임 안 한국어 명칭", "category": "능력치/특수 기술/플레이 스타일/팀 플레이 스타일/카드/모드", '
+            '"status": "confirmed|likely", "evidence": "근거(사이트·날짜·어떻게 확인)"}], "notes": "끝내 못 찾은 용어"}'
+        )
+        if AI_PROVIDER == "gemini":
+            raw = await call_gemini(system, user, True, MODELS["gemini"]["heavy"])
+        else:
+            raw = await call_claude(system, user, True, MODELS["claude"]["heavy"], MODELS["effort"]["heavy"],
+                                    web_fetch=True, max_searches=INTEL_MAX_TOOL_USES)
+        data = parse_json_object(raw[raw.rfind('{"terms"'):] if '{"terms"' in raw else raw)
+        terms = [t for t in data.get("terms") or [] if isinstance(t, dict)]
+        changed = merge_learned_terms(terms, "용어 학습")
+        KV["glossary_last"] = {"time": now_iso(), "found": len(terms), "changed": changed}
+        STORE.write("kv", {"glossary_last": KV["glossary_last"]})
+        lines = "\n".join(f"- {t.get('en')} = {t.get('ko')} [{t.get('status')}] ({t.get('category', '')}) — {t.get('evidence', '')}"
+                          for t in terms) or "(새로 확인한 용어 없음)"
+        body = f"한국어 공식 명칭 {len(terms)}개를 확인했고, 그중 {changed}개를 모든 비서의 용어집에 새로 넣었습니다.\n\n{lines}"
+        if data.get("notes"):
+            body += f"\n\n[못 찾은 용어] {data['notes']}"
+        doc = await save_doc(job_id, "geomsaek", "이풋볼 용어 학습", body)
+        new_item(job_id, "geomsaek", "owner", "research", f"용어 학습: 한국어 공식 명칭 {changed}개 갱신", body, [doc])
+    finally:
+        INTEL_STATE["glossary_running"] = False
+        set_status("geomsaek", "idle")
+
+
+GLOSSARY_LEARN_DAYS = int(env("GLOSSARY_LEARN_DAYS", "7") or 7)   # 용어 학습 주기(일)
+
+
 async def intel_scheduler() -> None:
     """1분마다 intel.toml 의 수집 시각이 됐는지 확인 (서버가 잠들어 있었으면 깨어난 뒤 따라잡음)."""
     await asyncio.sleep(20)
@@ -1148,6 +1244,16 @@ async def intel_scheduler() -> None:
                 job_id = new_job_id()
                 print(f"[정기 수집] {slot} 시작 ({job_id})")
                 start_job(lambda: run_intel(job_id), job_id)
+            # 용어 학습: 처음 한 번 + 이후 7일마다 (정기 수집과 겹치지 않게)
+            last = (KV.get("glossary_last") or {}).get("time")
+            due = not last or (datetime.now(KST) - datetime.fromisoformat(last)).days >= GLOSSARY_LEARN_DAYS
+            if due and not INTEL_STATE["running"] and not INTEL_STATE.get("glossary_running") \
+                    and ANTHROPIC_API_KEY and cfg["enabled"]:
+                KV["glossary_last"] = {"time": now_iso(), "found": 0, "changed": 0, "started": True}
+                STORE.write("kv", {"glossary_last": KV["glossary_last"]})
+                gid = new_job_id()
+                print(f"[용어 학습] 시작 ({gid})")
+                start_job(lambda: run_glossary_learn(gid), gid)
         except Exception as e:
             print(f"[정기 수집] 확인 실패: {e}")
         await asyncio.sleep(60)
@@ -1476,7 +1582,7 @@ async def web_static(name: str) -> FileResponse:
 @app.get("/health")
 async def render_health() -> dict[str, Any]:
     """Render 헬스체크용 (비밀 정보 없음)."""
-    return {"ok": True, "status": "ok", "version": "4.3.1"}
+    return {"ok": True, "status": "ok", "version": "4.4"}
 
 
 @app.get("/api/health")
@@ -1484,7 +1590,7 @@ async def health() -> dict[str, Any]:
     key_ok = bool(GEMINI_API_KEY) if AI_PROVIDER == "gemini" else bool(ANTHROPIC_API_KEY)
     prov = "gemini" if AI_PROVIDER == "gemini" else "claude"
     return {
-        "ok": True, "service": "myocat_ai_squad_backend", "version": "4.3.1",
+        "ok": True, "service": "myocat_ai_squad_backend", "version": "4.4",
         "provider": AI_PROVIDER, "model": MODELS[prov]["heavy"],
         "models": {"light": MODELS[prov]["light"], "heavy": MODELS[prov]["heavy"]},
         "apiKeyLoaded": key_ok, "webSearch": ENABLE_WEB_SEARCH,
@@ -1844,6 +1950,24 @@ async def intel_info() -> dict[str, Any]:
     cfg = load_intel_config()
     return {"ok": True, "enabled": cfg["enabled"], "times": cfg["times"], "membershipTier": cfg["membership_tier"],
             "sources": intel_sources(cfg), "last": KV.get("intel_last") or {}, "running": INTEL_STATE["running"]}
+
+
+@app.get("/api/glossary")
+async def glossary_info() -> dict[str, Any]:
+    """모든 비서가 쓰는 이풋볼 용어집 (기본표 + 검색이가 새로 확인한 용어)."""
+    return {"ok": True, "text": glossary_block(), "learned": KV.get("glossary_learned") or [],
+            "last": KV.get("glossary_last") or {}}
+
+
+@app.post("/api/glossary/learn")
+async def glossary_learn_now() -> dict[str, Any]:
+    """검색이 용어 학습을 지금 바로 (한국어 공식 명칭 확인)."""
+    if INTEL_STATE.get("glossary_running"):
+        raise HTTPException(status_code=409, detail="용어 학습이 이미 진행 중입니다.")
+    job_id = new_job_id()
+    new_item(job_id, "owner", "geomsaek", "command", "묘캣님 지시 → 검색이", "이풋볼 용어 학습 (한국어 공식 명칭 확인)")
+    start_job(lambda: run_glossary_learn(job_id), job_id)
+    return {"ok": True, "jobId": job_id}
 
 
 @app.post("/api/intel/run")
