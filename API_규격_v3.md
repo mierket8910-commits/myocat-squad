@@ -133,3 +133,10 @@
 - 장면 분석은 2단계: ① 경기 화면(초록 잔디) 구간에서 소리 정점 캡처 + 40초 간격 타임라인 시트(칸마다 스코어판 확대) → 편집이가 스코어가 바뀐 구간을 `refine:[{file,from,to}]` 로 지정 → 다시 `ANALYZE_PENDING` ② 그 구간만 2~3초 간격 시트 → 편집이가 정확한 `clips` 결정. 피드에 `골 구간 N개 찾음 → 정밀 확인`(status) 항목이 추가로 뜬다. moments 에 `kind`(`peak`|`sheet`).
 - **v4.2 프리미어 편집 (기본, 서버 env `EDIT_ENGINE=premiere`; `ffmpeg` 이면 위 자동 편집)**: 편집이에게 직접 지시하면 서버는 AI 를 부르지 않고 `PREMIERE_PENDING` 작업을 만든다 → PC 워커가 이 PC의 Claude Code 를 무인 실행(`worker\편집실\CLAUDE.md` 규칙, 그동안의 묘캣 편집 기준 메모리 + `C:\pm` 파이프라인 + premiere-pro MCP) → `PREMIERE_EDITING` 동안 `프리미어 편집 진행 중`(status) 피드가 수시로 뜸 → 미리보기 업로드 후 `CONFIRM_PENDING`. 승인 → `DONE`(+올림이), 반려+사유 → 같은 프리미어 프로젝트를 복제해 고치는 새 `PREMIERE_PENDING`. 워커 전용 `POST /api/worker/jobs/{id}/progress {text}`, `complete` 에 `premiere:{project,sequences,final,summary,title,localDir}`.
 - 워커 전용 추가: `GET /api/worker/jobs?status=ANALYZE_PENDING,EDIT_PENDING,RENDER_PENDING`(쉼표로 여러 개), `POST /api/worker/jobs/{id}/analysis {moments:[{file,time,score,image}], durations, note}`, `complete` 에 `localPath`(완성본 PC 경로), `sources` 에 `music:[이름]`.
+
+## 지식 서재 (v4.6, 2026-12-01)
+깊은 이풋볼 지식은 `backend/knowledge/library/*.md` 에 항목별로 보관된다. AI 호출 없이 검색하므로 **무료·즉시**.
+- `GET /api/knowledge/search?q=<검색어>&limit=8` → `{"ok":true,"query":"…","total":전체 항목 수,"results":[{"topic":"mechanics_detail","title":"…","keywords":["…"],"body":"- 키워드: …\n- 내용: …\n- 출처: URL\n- 원문 언어 … · 신뢰도: ★★★"}]}`
+- `GET /api/knowledge` → `{"ok":true,"total":N,"topics":{"mechanics_detail":10,…}}`
+- 지시 입력창에서 `지식 후방 수비수` 또는 `사전: 급강하 슛` 처럼 보내면(대상 비서 상관없음) AI 없이 서재에서 찾아 피드에 바로 올림. 응답 `{"ok":true,"jobId":"…","instant":true}` — 피드 항목 from `geomsaek` to `owner`, kind `research`, 제목 `지식 서재: <검색어>`.
+- 일반 지시는 지시 내용과 관련된 서재 항목이 자동으로 AI 호출에 붙는다(화면 변경 필요 없음).

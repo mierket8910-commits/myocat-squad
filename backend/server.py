@@ -417,6 +417,96 @@ def glossary_block() -> str:
     return "[이풋볼 전문 지식 — 모든 답변에서 반드시 지킬 것]\n" + base
 
 
+# ---------------------------------------------------------------------------
+# 지식 서재 (묘캣님 요청 2026-12-01): 깊은 지식은 knowledge/library/*.md 에 항목별로 보관하고
+#   - 지시와 관련된 항목만 골라 AI 호출에 붙인다 (전부 넣으면 비싸지므로)
+#   - "지식 ○○" / "사전 ○○" 로 지시하면 AI 없이 바로 찾아 보여 준다 (무료·즉시)
+# 항목 형식:  ### 제목 / - 키워드: a, b / - 내용: ... / - 출처: URL / - 원문 언어·확인일·신뢰도
+# ---------------------------------------------------------------------------
+LIBRARY_DIR = BASE_DIR / "knowledge" / "library"
+_LIBRARY_CACHE: dict[str, Any] = {"sig": None, "entries": []}
+LIBRARY_PROMPT_CHARS = 6000          # 한 번의 AI 호출에 붙이는 서재 분량 상한 (약 6~7천 토큰)
+_WORD_RE = re.compile(r"[0-9A-Za-z가-힣ぁ-んァ-ヶ一-龥]+")
+
+
+def library_entries() -> list[dict[str, Any]]:
+    """서재 파일을 읽어 항목 목록으로 (파일이 바뀌었을 때만 다시 읽음)."""
+    files = sorted(LIBRARY_DIR.glob("*.md")) if LIBRARY_DIR.is_dir() else []
+    sig = tuple((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files)
+    if sig == _LIBRARY_CACHE["sig"]:
+        return _LIBRARY_CACHE["entries"]
+    entries: list[dict[str, Any]] = []
+    for f in files:
+        topic = f.stem
+        try:
+            chunks = re.split(r"(?m)^### ", f.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        for chunk in chunks[1:]:
+            title, _, body = chunk.partition("\n")
+            kw_match = re.search(r"(?m)^- 키워드:\s*(.+)$", body)
+            keywords = [k.strip().lower() for k in re.split(r"[,，、/]", kw_match.group(1))] if kw_match else []
+            entries.append({"topic": topic, "title": title.strip(), "keywords": [k for k in keywords if k],
+                            "body": body.strip(), "search": (title + "\n" + body).lower()})
+    _LIBRARY_CACHE.update(sig=sig, entries=entries)
+    return entries
+
+
+def library_search(query: str, limit: int = 8) -> list[dict[str, Any]]:
+    """검색어와 겹치는 정도로 항목 순위를 매긴다 (키워드 일치 > 제목 일치 > 본문 일치)."""
+    q = query.lower()
+    words = [w for w in _WORD_RE.findall(q) if len(w) >= 2]
+    if not words:
+        return []
+    scored = []
+    for e in library_entries():
+        score = 0.0
+        for k in e["keywords"]:
+            if k and k in q:
+                score += 3 + len(k) * 0.2          # 지시 안에 키워드가 통째로 들어 있음
+        title = e["title"].lower()
+        for w in words:
+            if w in title:
+                score += 2
+            elif any(w in k for k in e["keywords"]):
+                score += 1.5
+            elif w in e["search"]:
+                score += 0.5
+        if score >= 2:
+            scored.append((score, e))
+    scored.sort(key=lambda x: -x[0])
+    return [e for _, e in scored[:limit]]
+
+
+def library_block(user_text: str) -> str:
+    """지시와 관련된 서재 항목을 AI 호출용 글로 (없으면 빈 문자열)."""
+    hits = library_search(user_text[:2000], limit=10)
+    if not hits:
+        return ""
+    out, size = [], 0
+    for e in hits:
+        piece = f"### {e['title']}\n{e['body']}"
+        if size + len(piece) > LIBRARY_PROMPT_CHARS:
+            break
+        out.append(piece)
+        size += len(piece)
+    return ("[지식 서재 — 이 지시와 관련된 항목. 출처·신뢰도를 지켜서 쓰고, ★ 항목은 의견으로만 소개]\n\n"
+            + "\n\n".join(out))
+
+
+def library_answer(query: str) -> str:
+    """'지식 ○○' 요청에 AI 없이 바로 돌려줄 답 (묘캣님이 읽기 좋게)."""
+    hits = library_search(query, limit=6)
+    if not hits:
+        total = len(library_entries())
+        return (f"지식 서재({total}개 항목)에서 '{query}'와 맞는 항목을 찾지 못했습니다.\n"
+                "다른 말로 찾거나(예: 선수 이름, 기술 이름, 영어 이름), 검색이에게 조사를 지시해 주세요.")
+    parts = []
+    for i, e in enumerate(hits, 1):
+        parts.append(f"{i}. {e['title']}\n{e['body']}")
+    return "\n\n".join(parts)
+
+
 def merge_learned_terms(terms: list[dict[str, Any]], source: str) -> int:
     """새 용어를 기억한다 (같은 영어 이름이면 확정이 유력을 덮어씀). 새로 바뀐 개수를 돌려준다."""
     cur = {str(t.get("en", "")).lower(): t for t in (KV.get("glossary_learned") or []) if isinstance(t, dict)}
@@ -467,8 +557,11 @@ async def call_claude(system: str, user: str, web_search: bool, model: str, effo
                       "name": "web_fetch", "max_uses": max_searches})
 
     # 모든 비서 공통: 이풋볼 용어집을 맨 앞에 넣고 캐시 (같은 내용이라 두 번째부터는 저렴하게 읽힘)
-    system_blocks: Any = [{"type": "text", "text": glossary_block(), "cache_control": {"type": "ephemeral"}},
-                          {"type": "text", "text": system}]
+    system_blocks: Any = [{"type": "text", "text": glossary_block(), "cache_control": {"type": "ephemeral"}}]
+    lib = library_block(user)   # 지시와 관련된 서재 항목만 (캐시된 기본 지식 뒤에 붙여 캐시를 깨지 않음)
+    if lib:
+        system_blocks.append({"type": "text", "text": lib})
+    system_blocks.append({"type": "text", "text": system})
     content: Any = user
     if images:   # 편집이가 장면 캡처를 직접 본다
         content = [{"type": "image", "source": {"type": "base64", "media_type": mt,
@@ -503,7 +596,7 @@ async def call_gemini(system: str, user: str, web_search: bool, model: str,
     parts: list[dict[str, Any]] = [{"inline_data": {"mime_type": mt, "data": base64.b64encode(data).decode("ascii")}}
                                    for data, mt in (images or [])]
     body: dict[str, Any] = {
-        "systemInstruction": {"parts": [{"text": glossary_block() + "\n\n" + system}]},
+        "systemInstruction": {"parts": [{"text": glossary_block() + "\n\n" + library_block(user) + "\n\n" + system}]},
         "contents": [{"role": "user", "parts": parts + [{"text": user}]}],
     }
     if web_search:
@@ -1605,7 +1698,7 @@ async def web_static(name: str) -> FileResponse:
 @app.get("/health")
 async def render_health() -> dict[str, Any]:
     """Render 헬스체크용 (비밀 정보 없음)."""
-    return {"ok": True, "status": "ok", "version": "4.5"}
+    return {"ok": True, "status": "ok", "version": "4.6"}
 
 
 @app.get("/api/health")
@@ -1613,7 +1706,7 @@ async def health() -> dict[str, Any]:
     key_ok = bool(GEMINI_API_KEY) if AI_PROVIDER == "gemini" else bool(ANTHROPIC_API_KEY)
     prov = "gemini" if AI_PROVIDER == "gemini" else "claude"
     return {
-        "ok": True, "service": "myocat_ai_squad_backend", "version": "4.5",
+        "ok": True, "service": "myocat_ai_squad_backend", "version": "4.6",
         "provider": AI_PROVIDER, "model": MODELS[prov]["heavy"],
         "models": {"light": MODELS[prov]["light"], "heavy": MODELS[prov]["heavy"]},
         "apiKeyLoaded": key_ok, "webSearch": ENABLE_WEB_SEARCH,
@@ -1761,7 +1854,33 @@ async def command(request: Request) -> dict[str, Any]:
     text = str(body.get("command") or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="지시 내용이 비어 있습니다.")
+    # "지식 후방 수비수" / "사전: 급강하 슛" → AI 없이 지식 서재에서 바로 찾아 피드에 (무료·즉시)
+    m = re.match(r"^(지식|사전)\s*[:：]?\s*(.+)$", text, re.S)
+    if m:
+        query = m.group(2).strip()[:200]
+        job_id = new_job_id()
+        new_item(job_id, "owner", "geomsaek", "command", "묘캣님 → 지식 서재 찾기", query)
+        new_item(job_id, "geomsaek", "owner", "research", f"지식 서재: {query}", library_answer(query))
+        return {"ok": True, "jobId": job_id, "instant": True}
     return {"ok": True, "jobId": submit_command(text[:4000], str(body.get("target") or "chonggwal"))}
+
+
+@app.get("/api/knowledge/search")
+async def knowledge_search(q: str = "", limit: int = 8) -> dict[str, Any]:
+    """지식 서재 검색 (AI 호출 없음, 무료·즉시). 화면의 '지식 사전' 검색용."""
+    hits = library_search(q, limit=max(1, min(limit, 30))) if q.strip() else []
+    return {"ok": True, "query": q, "total": len(library_entries()),
+            "results": [{"topic": e["topic"], "title": e["title"], "keywords": e["keywords"], "body": e["body"]}
+                        for e in hits]}
+
+
+@app.get("/api/knowledge")
+async def knowledge_stats() -> dict[str, Any]:
+    """지식 서재 주제별 항목 수."""
+    topics: dict[str, int] = {}
+    for e in library_entries():
+        topics[e["topic"]] = topics.get(e["topic"], 0) + 1
+    return {"ok": True, "total": sum(topics.values()), "topics": topics}
 
 
 @app.post("/api/upgrade")
