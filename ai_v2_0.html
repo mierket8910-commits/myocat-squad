@@ -189,7 +189,7 @@
     ::-webkit-scrollbar-thumb:hover { background: #334155; }
   </style>
 </head>
-<body class="min-h-screen pb-28 selection:bg-cyan-500/30 selection:text-cyan-200">
+<body class="min-h-screen pb-32 selection:bg-cyan-500/30 selection:text-cyan-200">
 
   <!-- Hidden File Inputs -->
   <input type="file" id="cardImageInput" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" />
@@ -349,7 +349,7 @@
 
     <!-- ==================== 4. MAIN NAVIGATION TABS ==================== -->
     <nav class="sticky top-[57px] z-30 bg-navy-950/92 backdrop-blur-md py-1.5 -mx-1 px-1">
-      <div class="grid grid-cols-3 gap-1.5 bg-navy-900 p-1.5 rounded-2xl border border-slate-800/90 shadow-lg">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-navy-900 p-1.5 rounded-2xl border border-slate-800/90 shadow-lg">
         <button type="button" id="mainTab-feed" onclick="switchMainTab('feed')"
           class="py-2.5 px-2 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-1.5">
           <i data-lucide="activity" class="w-4 h-4 shrink-0"></i>
@@ -364,6 +364,11 @@
           class="py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5">
           <i data-lucide="sliders-horizontal" class="w-4 h-4 shrink-0"></i>
           <span>위임 규칙</span>
+        </button>
+        <button type="button" id="mainTab-knowledge" onclick="switchMainTab('knowledge')"
+          class="py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5">
+          <span aria-hidden="true">📚</span>
+          <span>지식 사전</span>
         </button>
       </div>
     </nav>
@@ -542,6 +547,49 @@
         </div>
       </div>
     </section>
+
+    <!-- ==================== PANEL D: KNOWLEDGE DICTIONARY (지식 사전) ==================== -->
+    <section id="panel-knowledge" class="hidden space-y-4">
+      <div class="bg-navy-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-black text-white flex items-center gap-2">
+              <span>📚</span>
+              <span>이풋볼 지식 사전</span>
+              <span id="knowledgeTotalBadge" class="px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-[11px] font-black">불러오는 중...</span>
+            </h2>
+            <p class="text-xs text-slate-400 mt-1">
+              입력창에 <code class="px-1.5 py-0.5 rounded bg-navy-950 text-cyan-300 font-bold">'지식 ○○'</code> 이라고 써도 바로 찾아 드려요 (무료)
+            </p>
+          </div>
+          <button type="button" onclick="loadKnowledgeStats(true)"
+            class="p-2 rounded-xl bg-navy-800 hover:bg-navy-700 border border-slate-700 text-cyan-300 transition" title="지식 서재 통계 새로고침">
+            <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- Search Input (16px for mobile/iOS) -->
+        <div class="relative flex items-center">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none"></i>
+          <input id="knowledgeSearchInput" type="search" autocomplete="off"
+            placeholder="검색어를 입력하세요 (예: 후방 수비수, 급강하 슛, 균형 조절 82)"
+            oninput="handleKnowledgeSearchInput()"
+            onkeydown="if(event.key==='Enter' && !event.isComposing){ event.preventDefault(); runKnowledgeSearch(this.value, true); }"
+            class="w-full bg-navy-950 border border-slate-700 rounded-xl pl-10 pr-10 py-3 text-base leading-6 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400" />
+          <button type="button" id="knowledgeClearBtn" onclick="clearKnowledgeSearch()" title="검색어 지우기"
+            class="hidden absolute right-2.5 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- Topic Chips -->
+        <div id="knowledgeTopicChips" class="flex items-center gap-1.5 flex-wrap"></div>
+      </div>
+
+      <!-- Search Status & Results -->
+      <div id="knowledgeStatusLine" class="hidden text-xs text-slate-400 px-1 flex items-center justify-between gap-2"></div>
+      <div id="knowledgeResults" class="space-y-3"></div>
+    </section>
   </main>
 
   <!-- ==================== 5. FIXED BOTTOM VOICE & CHAT COMMAND BAR ==================== -->
@@ -577,6 +625,9 @@
           <i data-lucide="send" class="w-4 h-4"></i>
           <span class="hidden sm:inline">지시</span>
         </button>
+      </div>
+      <div class="text-[10px] sm:text-[11px] text-slate-500 px-1 truncate">
+        💡 입력창에 '지식 ○○' 이라고 써도 바로 찾아 드려요 (무료)
       </div>
     </div>
   </footer>
@@ -832,6 +883,40 @@
       outputs: '결과물 (outputs)',
       sources: '원본 소스 (sources)'
     };
+
+    const KNOWLEDGE_TOPIC_LABELS = {
+      mechanics_detail: '메커니즘 세부',
+      mechanics: '메커니즘',
+      skills: '특수 기술',
+      playing_styles_managers: '플레이 스타일·감독',
+      tactics_formations: '전술·포메이션',
+      controls_techniques: '조작·기술',
+      cards_meta: '카드·메타',
+      official_roadmap: '공식 발표',
+      korean_creators_tips: '국내 크리에이터 팁'
+    };
+
+    const KNOWLEDGE_TOPIC_HINTS = {
+      mechanics_detail: '균형 조절',
+      mechanics: '스탯',
+      skills: '급강하 슛',
+      playing_styles_managers: '후방 수비수',
+      tactics_formations: '포메이션',
+      controls_techniques: '피콘',
+      cards_meta: '에픽',
+      official_roadmap: '업데이트',
+      korean_creators_tips: '꿀팁'
+    };
+
+    const KNOWLEDGE_EXAMPLES = ['후방 수비수', '골키퍼 캐치', '피콘', '균형 조절 82', '급강하 슛'];
+
+    let knowledgeStats = { total: 0, topics: {} };
+    let knowledgeStatsLoaded = false;
+    let knowledgeQuery = '';
+    let knowledgeResults = [];
+    let knowledgeSelectedTopic = '';
+    let knowledgeDebounceTimer = null;
+    let knowledgeSearchSeq = 0;
 
     let authToken = '';
     let soundEnabled = true;
@@ -2367,17 +2452,23 @@
       btn.disabled = true;
       btn.classList.add('opacity-60');
       try {
-        await apiFetch('/api/command', {
+        const res = await apiFetch('/api/command', {
           method: 'POST',
           json: { command, target }
         });
         input.value = '';
         autoResizeCommandInput();
         playBeep('success');
-        const tDisp = getAgentDisplay(target);
-        showToast(`${tDisp.name}에게 지시를 전달했습니다! 백그라운드에서 작업을 시작합니다.`, 'success');
-        if (currentMainTab !== 'feed') switchMainTab('feed');
-        setTimeout(() => pollNow(false), 450);
+        if (res && res.instant) {
+          showToast('지식 서재에서 바로 찾았어요', 'success');
+          if (currentMainTab !== 'feed') switchMainTab('feed');
+          await pollNow(false);
+        } else {
+          const tDisp = getAgentDisplay(target);
+          showToast(`${tDisp.name}에게 지시를 전달했습니다! 백그라운드에서 작업을 시작합니다.`, 'success');
+          if (currentMainTab !== 'feed') switchMainTab('feed');
+          setTimeout(() => pollNow(false), 450);
+        }
       } catch (err) {
         if (!(err instanceof AuthError)) {
           showToast(`지시 전송 실패: ${err.message}`, 'error');
@@ -2626,11 +2717,318 @@
     }
 
     // =========================================================================
+    // 10-1. KNOWLEDGE DICTIONARY (GET /api/knowledge, GET /api/knowledge/search)
+    // =========================================================================
+    function getKnowledgeTopicLabel(topic) {
+      return KNOWLEDGE_TOPIC_LABELS[topic] || String(topic || '기타');
+    }
+
+    function validateHttpUrl(raw) {
+      const s = String(raw || '').trim();
+      if (!/^https?:\/\//i.test(s)) return '';
+      try {
+        const parsed = new URL(s);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          return parsed.href;
+        }
+      } catch {}
+      return '';
+    }
+
+    function extractStarRating(bodyText) {
+      const text = String(bodyText || '');
+      if (text.includes('★★★')) {
+        return { stars: '★★★', label: '★★★ 신뢰도 높음', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50' };
+      }
+      if (text.includes('★★')) {
+        return { stars: '★★', label: '★★ 교차 확인 권장', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/50' };
+      }
+      if (text.includes('★')) {
+        return { stars: '★', label: '★ 참고용', cls: 'bg-slate-700/70 text-slate-300 border-slate-500/60' };
+      }
+      return null;
+    }
+
+    function formatSourceLineSafe(line) {
+      const match = line.match(/^(\s*-\s*출처\s*:\s*)(.+)$/);
+      if (!match) return escapeHtml(line);
+      const prefix = match[1];
+      const rest = match[2];
+      const urlRe = /(https?:\/\/[^\s<>)"'\]\}]+)/gi;
+      let html = `<strong class="text-slate-300">${escapeHtml(prefix)}</strong>`;
+      let lastIdx = 0;
+      let m;
+      while ((m = urlRe.exec(rest)) !== null) {
+        if (m.index > lastIdx) {
+          html += escapeHtml(rest.slice(lastIdx, m.index));
+        }
+        const rawUrl = m[0];
+        const valid = validateHttpUrl(rawUrl);
+        if (valid) {
+          html += `<a href="${escapeHtml(valid)}" target="_blank" rel="noopener" class="text-cyan-300 hover:text-cyan-200 underline break-all">${escapeHtml(rawUrl)}</a>`;
+        } else {
+          html += escapeHtml(rawUrl);
+        }
+        lastIdx = m.index + rawUrl.length;
+      }
+      if (lastIdx < rest.length) {
+        html += escapeHtml(rest.slice(lastIdx));
+      }
+      return html;
+    }
+
+    function renderKnowledgeBodySafe(bodyText) {
+      const lines = String(bodyText || '').split(/\r?\n/);
+      return lines.map(line => {
+        if (!line.trim()) return '<div class="h-1"></div>';
+        if (/^\s*-\s*출처\s*:/.test(line)) {
+          return `<div class="leading-relaxed break-words">${formatSourceLineSafe(line)}</div>`;
+        }
+        let safe = escapeHtml(line);
+        // Style star ratings inside already-escaped text (no lookbehind for full iOS compatibility)
+        safe = safe.replace(/★{1,3}/g, (m) => {
+          if (m.length === 3) return '<span class="font-black text-emerald-300">★★★</span>';
+          if (m.length === 2) return '<span class="font-black text-amber-300">★★</span>';
+          return '<span class="font-bold text-slate-400">★</span>';
+        });
+        return `<div class="leading-relaxed whitespace-pre-wrap break-words">${safe}</div>`;
+      }).join('');
+    }
+
+    function renderKnowledgeTopicChips() {
+      const container = document.getElementById('knowledgeTopicChips');
+      if (!container) return;
+      const entries = Object.entries(knowledgeStats.topics || {});
+      if (!entries.length) {
+        container.innerHTML = '';
+        return;
+      }
+
+      const allActive = !knowledgeSelectedTopic;
+      const chips = [
+        `<button type="button" data-knowledge-topic=""
+          class="knowledge-topic-btn px-2.5 py-1 rounded-xl text-[11px] transition ${
+            allActive
+              ? 'bg-cyan-500 text-navy-950 font-black'
+              : 'bg-navy-950 border border-slate-800 text-slate-300 hover:bg-navy-800 font-bold'
+          }">전체 (${escapeHtml(knowledgeStats.total || 0)})</button>`
+      ];
+
+      for (const [topic, count] of entries) {
+        const active = knowledgeSelectedTopic === topic;
+        const label = getKnowledgeTopicLabel(topic);
+        chips.push(`
+          <button type="button" data-knowledge-topic="${escapeHtml(topic)}"
+            class="knowledge-topic-btn px-2.5 py-1 rounded-xl text-[11px] transition ${
+              active
+                ? 'bg-cyan-500 text-navy-950 font-black'
+                : 'bg-navy-950 border border-slate-800 text-slate-300 hover:bg-navy-800 font-bold'
+            }">
+            ${escapeHtml(label)} <span class="${active ? 'text-navy-950/80' : 'text-slate-500'}">(${escapeHtml(count)})</span>
+          </button>`);
+      }
+      container.innerHTML = chips.join('');
+    }
+
+    function renderKnowledgeEmptyState() {
+      const examplesHtml = KNOWLEDGE_EXAMPLES.map(ex => `
+        <button type="button" data-knowledge-example="${escapeHtml(ex)}"
+          class="knowledge-example-btn px-3 py-2 rounded-xl bg-navy-950 hover:bg-navy-800 border border-cyan-500/35 text-xs font-bold text-cyan-200 transition">
+          🔍 ${escapeHtml(ex)}
+        </button>
+      `).join('');
+
+      return `
+        <div class="bg-navy-900/75 border border-slate-800 rounded-2xl p-6 text-center space-y-4">
+          <div class="space-y-1">
+            <div class="text-2xl">📚</div>
+            <div class="text-sm font-black text-white">궁금한 이풋볼 개념을 바로 검색해 보세요</div>
+            <p class="text-xs text-slate-400">AI 호출 없이 저장된 지식 서재에서 무료로 즉시 찾아 드립니다.</p>
+          </div>
+          <div class="space-y-2">
+            <div class="text-[11px] font-bold text-slate-400">인기 검색 예시 (탭해서 바로 검색)</div>
+            <div class="flex flex-wrap items-center justify-center gap-2">${examplesHtml}</div>
+          </div>
+        </div>`;
+    }
+
+    function renderKnowledgeResults(loading = false) {
+      const container = document.getElementById('knowledgeResults');
+      const statusEl = document.getElementById('knowledgeStatusLine');
+      if (!container || !statusEl) return;
+
+      if (loading) {
+        statusEl.classList.add('hidden');
+        container.innerHTML = '<div class="py-10 text-center text-xs text-slate-400">지식 서재 검색 중...</div>';
+        return;
+      }
+
+      const q = knowledgeQuery.trim();
+      if (!q) {
+        statusEl.classList.add('hidden');
+        container.innerHTML = renderKnowledgeEmptyState();
+        return;
+      }
+
+      const filtered = knowledgeSelectedTopic
+        ? knowledgeResults.filter(r => r.topic === knowledgeSelectedTopic)
+        : knowledgeResults;
+
+      statusEl.classList.remove('hidden');
+      const topicNote = knowledgeSelectedTopic ? ` · ${getKnowledgeTopicLabel(knowledgeSelectedTopic)} 필터` : '';
+      statusEl.innerHTML = `
+        <span>검색어 <strong class="text-cyan-300">"${escapeHtml(q)}"</strong> 결과 <strong class="text-white">${escapeHtml(filtered.length)}건</strong>${escapeHtml(topicNote)}</span>
+        ${knowledgeSelectedTopic ? '<button type="button" data-knowledge-topic="" class="knowledge-topic-btn text-cyan-400 hover:underline font-bold">필터 해제</button>' : ''}
+      `;
+
+      if (!filtered.length) {
+        container.innerHTML = `
+          <div class="bg-navy-900/60 border border-slate-800 rounded-2xl p-8 text-center space-y-2">
+            <div class="text-2xl">🔎</div>
+            <div class="text-xs sm:text-sm font-bold text-slate-300">"${escapeHtml(q)}"에 일치하는 항목이 없습니다.</div>
+            <p class="text-[11px] text-slate-500">다른 키워드로 검색하거나 주제 필터를 해제해 보세요.</p>
+          </div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(item => {
+        const topicLabel = getKnowledgeTopicLabel(item.topic);
+        const rating = extractStarRating(item.body);
+        const keywords = Array.isArray(item.keywords) ? item.keywords : [];
+        const kwHtml = keywords.length
+          ? `<div class="flex flex-wrap gap-1.5 mt-2">
+               ${keywords.map(kw => `
+                 <button type="button" data-knowledge-example="${escapeHtml(kw)}"
+                   class="knowledge-example-btn px-2 py-0.5 rounded-lg bg-navy-950 hover:bg-navy-800 border border-slate-700 text-[11px] font-bold text-cyan-300 transition">
+                   #${escapeHtml(kw)}
+                 </button>`).join('')}
+             </div>`
+          : '';
+
+        return `
+          <article class="bg-navy-900/90 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 text-[11px] font-black">
+                ${escapeHtml(topicLabel)}
+              </span>
+              ${rating ? `<span class="px-2.5 py-0.5 rounded-full border text-[11px] font-black ${rating.cls}">${escapeHtml(rating.stars)}</span>` : ''}
+            </div>
+
+            <h3 class="text-sm sm:text-base font-black text-white break-words">${escapeHtml(item.title || '(제목 없음)')}</h3>
+            ${kwHtml}
+
+            <div class="bg-navy-950/85 border border-slate-800/90 rounded-xl p-3 text-xs sm:text-sm text-slate-200 space-y-1">
+              ${renderKnowledgeBodySafe(item.body)}
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    async function loadKnowledgeStats(showMsg = false) {
+      const badge = document.getElementById('knowledgeTotalBadge');
+      try {
+        const data = await apiFetch('/api/knowledge');
+        knowledgeStats = {
+          total: Number(data.total || 0),
+          topics: (data.topics && typeof data.topics === 'object') ? data.topics : {}
+        };
+        knowledgeStatsLoaded = true;
+        if (badge) badge.textContent = `총 ${knowledgeStats.total.toLocaleString()}건`;
+        renderKnowledgeTopicChips();
+        if (showMsg) showToast('지식 서재 목록을 새로고침했습니다.', 'info');
+      } catch (err) {
+        if (err instanceof AuthError) return;
+        if (badge) badge.textContent = '불러오기 실패';
+        if (showMsg) showToast(`지식 서재 로드 실패: ${err.message}`, 'error');
+      }
+    }
+
+    function handleKnowledgeSearchInput() {
+      const input = document.getElementById('knowledgeSearchInput');
+      const clearBtn = document.getElementById('knowledgeClearBtn');
+      const val = input ? input.value : '';
+      knowledgeQuery = val;
+      if (clearBtn) clearBtn.classList.toggle('hidden', !val.trim());
+
+      if (knowledgeDebounceTimer) clearTimeout(knowledgeDebounceTimer);
+      if (!val.trim()) {
+        knowledgeResults = [];
+        renderKnowledgeResults(false);
+        return;
+      }
+      knowledgeDebounceTimer = setTimeout(() => {
+        runKnowledgeSearch(val, false);
+      }, 300);
+    }
+
+    async function runKnowledgeSearch(query, immediate = false) {
+      if (knowledgeDebounceTimer) {
+        clearTimeout(knowledgeDebounceTimer);
+        knowledgeDebounceTimer = null;
+      }
+      const q = String(query ?? '').trim();
+      knowledgeQuery = q;
+      const input = document.getElementById('knowledgeSearchInput');
+      if (input && input.value !== q) input.value = q;
+      const clearBtn = document.getElementById('knowledgeClearBtn');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !q);
+
+      if (!q) {
+        knowledgeResults = [];
+        renderKnowledgeResults(false);
+        return;
+      }
+
+      const seq = ++knowledgeSearchSeq;
+      if (immediate || !knowledgeResults.length) {
+        renderKnowledgeResults(true);
+      }
+
+      try {
+        const data = await apiFetch(`/api/knowledge/search?q=${encodeURIComponent(q)}&limit=20`);
+        if (seq !== knowledgeSearchSeq) return; // Ignore stale response
+        if (typeof data.total === 'number') {
+          knowledgeStats.total = data.total;
+          const badge = document.getElementById('knowledgeTotalBadge');
+          if (badge) badge.textContent = `총 ${data.total.toLocaleString()}건`;
+        }
+        knowledgeResults = Array.isArray(data.results) ? data.results : [];
+        renderKnowledgeResults(false);
+      } catch (err) {
+        if (seq !== knowledgeSearchSeq) return;
+        if (err instanceof AuthError) return;
+        const container = document.getElementById('knowledgeResults');
+        if (container) {
+          container.innerHTML = `<div class="bg-rose-950/40 border border-rose-500/40 rounded-2xl p-6 text-center text-xs text-rose-200">검색 실패: ${escapeHtml(err.message)}</div>`;
+        }
+      }
+    }
+
+    function clearKnowledgeSearch() {
+      knowledgeSelectedTopic = '';
+      renderKnowledgeTopicChips();
+      runKnowledgeSearch('', true);
+      const input = document.getElementById('knowledgeSearchInput');
+      if (input) input.focus();
+    }
+
+    function initKnowledgePanel() {
+      if (!knowledgeStatsLoaded) {
+        loadKnowledgeStats(false);
+      } else {
+        renderKnowledgeTopicChips();
+      }
+      if (!knowledgeQuery.trim()) {
+        renderKnowledgeResults(false);
+      }
+    }
+
+    // =========================================================================
     // 11. NAVIGATION, DELEGATED EVENTS, MODALS & TOASTS
     // =========================================================================
     function switchMainTab(tab) {
       currentMainTab = tab;
-      ['feed', 'media', 'policy'].forEach(t => {
+      ['feed', 'media', 'policy', 'knowledge'].forEach(t => {
         document.getElementById(`panel-${t}`).classList.toggle('hidden', t !== tab);
         const btn = document.getElementById(`mainTab-${t}`);
         btn.className = t === tab
@@ -2639,6 +3037,7 @@
       });
       if (tab === 'media') loadMediaLibrary(currentMediaFolder, false);
       if (tab === 'policy') loadPolicy(false);
+      if (tab === 'knowledge') initKnowledgePanel();
       lucide.createIcons();
     }
 
@@ -2760,6 +3159,29 @@
       if (folderBtn) {
         const folder = folderBtn.getAttribute('data-media-folder');
         loadMediaLibrary(folder, false);
+        return;
+      }
+
+      const knowledgeExBtn = e.target.closest('.knowledge-example-btn');
+      if (knowledgeExBtn) {
+        const q = knowledgeExBtn.getAttribute('data-knowledge-example') || '';
+        knowledgeSelectedTopic = '';
+        renderKnowledgeTopicChips();
+        runKnowledgeSearch(q, true);
+        return;
+      }
+
+      const knowledgeTopicBtn = e.target.closest('.knowledge-topic-btn');
+      if (knowledgeTopicBtn) {
+        const topic = knowledgeTopicBtn.getAttribute('data-knowledge-topic') || '';
+        knowledgeSelectedTopic = (knowledgeSelectedTopic === topic && topic !== '') ? '' : topic;
+        renderKnowledgeTopicChips();
+        if (!knowledgeQuery.trim() && knowledgeSelectedTopic) {
+          const hint = KNOWLEDGE_TOPIC_HINTS[knowledgeSelectedTopic] || getKnowledgeTopicLabel(knowledgeSelectedTopic);
+          runKnowledgeSearch(hint, true);
+        } else {
+          renderKnowledgeResults(false);
+        }
         return;
       }
 
